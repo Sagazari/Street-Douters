@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { carById } from "../game/cars";
 import { DEFAULT_SETTINGS, MAX_PLAYERS, MODE_LABEL, SCENERY_LABEL, type Mode, type Room, type RoomPlayer, type RoomSettings, type Scenery } from "../game/match";
-import { createRoom, enterQueue, joinRoom, leaveQueue, leaveRoom, quickJoin, startMatch, tryMatch, updateSettings, watchQueue, watchRoom } from "../lib/rooms";
+import { createRoom, joinRoom, leaveQueue, leaveRoom, quickJoin, startMatch, updateSettings, watchRoom } from "../lib/rooms";
 import { getServerState, getState, subscribe } from "../lib/store";
 
 type View = "home" | "create" | "join" | "search" | "lobby";
@@ -43,7 +43,6 @@ export function Online({ onClose, onStart, onNeedAccount }: { onClose: () => voi
   const [joinText, setJoinText] = useState("");
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [searchKind, setSearchKind] = useState<"quick" | "ranked">("quick");
   const starting = useRef(false);
   const ready = app.cloud && app.username !== null && app.uid !== null;
   const uid = app.uid ?? "";
@@ -61,22 +60,6 @@ export function Online({ onClose, onStart, onNeedAccount }: { onClose: () => voi
     }).then((o) => { if (dead) o(); else off = o; });
     return () => { dead = true; off?.(); };
   }, [code]);
-
-  // ranqueada automática: o dono da sala inicia assim que os 2 estão dentro
-  useEffect(() => {
-    if (!room || !room.ranked || room.hostUid !== uid || room.status !== "lobby" || Object.keys(room.players).length < 2) return;
-    const t = setTimeout(() => { void startMatch(room.code).catch(() => undefined); }, 1500);
-    return () => clearTimeout(t);
-  }, [room, uid]);
-
-  // fila: espera ser encontrado e tenta encontrar alguém a cada 3 s
-  useEffect(() => {
-    if (view !== "search" || searchKind !== "ranked" || !ready) return;
-    let off: (() => void) | null = null, dead = false;
-    void watchQueue(uid, (r) => { if (r && !dead) { void leaveQueue(uid).catch(() => undefined); setCode(r); setView("lobby"); } }).then((o) => { if (dead) o(); else off = o; });
-    const id = setInterval(() => { void tryMatch(uid, app.rating).catch(() => undefined); }, 3000);
-    return () => { dead = true; off?.(); clearInterval(id); };
-  }, [view, searchKind, ready]);
 
   // ao fechar: sai da fila/sala (menos quando a partida começou)
   useEffect(() => () => {
@@ -119,8 +102,8 @@ export function Online({ onClose, onStart, onNeedAccount }: { onClose: () => voi
           <div className="online-home">
             <Button className="online-big" onClick={() => setView("create")}><PlusCircle />Criar sala<small>até {MAX_PLAYERS} jogadores · código BP-xxxxxx</small></Button>
             <Button className="online-big" variant="secondary" onClick={() => setView("join")}><DoorOpen />Entrar com código<small>digite o código de um amigo</small></Button>
-            <Button className="online-big" variant="secondary" disabled={busy} onClick={() => void run(async () => { setSearchKind("quick"); setCode(await quickJoin(uid, me)); setView("lobby"); })}><Search />Encontrar players<small>entra numa sala pública aberta</small></Button>
-            <Button className="online-big" variant="secondary" disabled={busy} onClick={() => void run(async () => { setSearchKind("ranked"); await enterQueue(uid, me); setView("search"); })}><Swords />Ranqueada 1v1<small>seus pontos: {app.rating}</small></Button>
+            <Button className="online-big" variant="secondary" disabled={busy} onClick={() => void run(async () => { setCode(await quickJoin(uid, me)); setView("lobby"); })}><Search />Encontrar players<small>entra numa sala pública aberta</small></Button>
+            <Button className="online-big" variant="secondary" disabled title="Disponível após configurar o pareamento seguro no servidor"><Swords />Ranqueada 1v1<small>Em manutenção — seus pontos: {app.rating}</small></Button>
           </div>
         )}
 
@@ -143,12 +126,6 @@ export function Online({ onClose, onStart, onNeedAccount }: { onClose: () => voi
           </>
         )}
 
-        {ready && view === "search" && (
-          <>
-            <p className="account-note searching"><Swords /> Procurando um adversário com pontuação parecida…</p>
-            <Button variant="secondary" className="start-button" onClick={() => void run(async () => { await leaveQueue(uid); setView("home"); })}>CANCELAR BUSCA</Button>
-          </>
-        )}
 
         {ready && view === "lobby" && (
           <>
