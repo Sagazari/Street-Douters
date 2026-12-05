@@ -1,0 +1,64 @@
+name: Gerar APK
+
+# Gera um APK (Android) que abre o jogo hospedado online, usando Capacitor.
+# Defina a URL pelo campo abaixo ou em Settings > Secrets and variables > Actions > Variables > SITE_URL
+
+on:
+  workflow_dispatch:
+    inputs:
+      site_url:
+        description: "URL https do jogo hospedado (ex.: https://meujogo.onrender.com)"
+        required: false
+        default: ""
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    env:
+      SITE_URL: ${{ inputs.site_url || vars.SITE_URL }}
+    steps:
+      - name: Validar URL
+        run: |
+          case "${SITE_URL:-}" in
+            https://*) echo "URL ok: $SITE_URL" ;;
+            *) echo "Informe uma URL começando com https:// (input site_url ou variável SITE_URL)."; exit 1 ;;
+          esac
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Criar projeto Capacitor
+        run: |
+          mkdir apk && cd apk
+          npm init -y
+          npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
+          mkdir www
+          echo '<!doctype html><title>Street Detours</title>' > www/index.html
+          node -e '
+            const fs = require("fs");
+            fs.writeFileSync("capacitor.config.json", JSON.stringify({
+              appId: "com.streetdetours.game",
+              appName: "Street Detours",
+              webDir: "www",
+              server: { url: process.env.SITE_URL, cleartext: false }
+            }, null, 2));
+          '
+          npx cap add android
+          npx cap sync android
+
+      - name: Compilar APK
+        working-directory: apk/android
+        run: ./gradlew assembleDebug --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: street-detours-apk
+          path: apk/android/app/build/outputs/apk/debug/app-debug.apk
