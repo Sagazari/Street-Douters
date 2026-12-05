@@ -30,3 +30,12 @@ bun run test
 ## Tecnologias
 
 TanStack Start, React, TypeScript, Tailwind CSS e desenho em Canvas 2D.
+
+## Publicar no Render
+
+Crie um serviço **Web Service** conectado ao repositório e use:
+
+- Build Command: `npm install && npm run build`
+- Start Command: `npm start`
+
+O projeto gera um servidor Node.js em `.output/server/index.mjs`. O Render fornece a variável `PORT` automaticamente.
