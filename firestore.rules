@@ -1,0 +1,48 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Dados privados: só o dono lê e escreve
+    match /users/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow create: if request.auth != null && request.auth.uid == uid
+        && (request.resource.data.username == null
+            || (request.resource.data.username is string && request.resource.data.username.size() >= 3 && request.resource.data.username.size() <= 16))
+        && request.resource.data.wallet is number && request.resource.data.wallet >= 0;
+      allow update: if request.auth != null && request.auth.uid == uid
+        && request.resource.data.publicId == resource.data.publicId
+        && (request.resource.data.username == null
+            || (request.resource.data.username is string && request.resource.data.username.size() >= 3 && request.resource.data.username.size() <= 16))
+        && request.resource.data.wallet is number && request.resource.data.wallet >= 0;
+    }
+    // Dados públicos (nome, ID, carro, recorde): qualquer jogador logado pode ler, só o dono escreve
+    match /publicProfiles/{uid} {
+      allow read: if request.auth != null;
+      allow write: if request.auth != null && request.auth.uid == uid;
+    }
+    // ID -> uid (para buscar jogadores). Só cria se não existir e aponta para você mesmo.
+    match /publicIds/{id} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null && request.resource.data.uid == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    // Salas e partidas (jogo casual: confiança no cliente)
+    match /rooms/{code} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null && request.resource.data.hostUid == request.auth.uid
+        || (request.auth != null && request.resource.data.ranked == true);
+      allow update, delete: if request.auth != null;
+      match /live/{uid} {
+        allow read: if request.auth != null;
+        allow write: if request.auth != null && request.auth.uid == uid;
+      }
+    }
+    // Fila da ranqueada 1v1
+    match /queue/{uid} {
+      allow read: if request.auth != null;
+      allow create, delete: if request.auth != null && request.auth.uid == uid;
+      allow update: if request.auth != null
+        && (request.auth.uid == uid || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['room']));
+    }
+  }
+}
