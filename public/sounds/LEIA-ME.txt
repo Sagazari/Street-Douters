@@ -1,0 +1,10 @@
+Sons opcionais (substituem os sons sintetizados do jogo).
+Coloque aqui arquivos com estes nomes e o jogo usa automaticamente:
+
+  turbo.mp3   -> o "stu-tu-tu-tu" do turbo do Skyline (toca ao trocar de marcha, sair do drift e decolar)
+  coin.mp3    -> pegar moeda
+  crash.mp3   -> batida
+  engine.mp3  -> (reservado)
+
+Também aceita .ogg/.wav se você mudar a extensão em src/game/audio.ts (SAMPLE_EXT).
+Use apenas áudios que você tem direito de usar.

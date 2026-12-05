@@ -1,0 +1,226 @@
+// Sons do jogo. Tudo é sintetizado com WebAudio (sem arquivos), mas se existirem
+// public/sounds/turbo.mp3, coin.mp3 ou crash.mp3 eles substituem o som sintetizado.
+import type { Ev } from "./engine";
+
+const MUTE_KEY = "street-detours-muted";
+const SAMPLE_EXT = "mp3";
+type SampleName = "turbo" | "coin" | "crash";
+type AC = typeof AudioContext;
+
+export class GameAudio {
+  private ctx: AudioContext | null = null;
+  private master: GainNode | null = null;
+  private engineGain: GainNode | null = null;
+  private engineFilter: BiquadFilterNode | null = null;
+  private saw: OscillatorNode | null = null;
+  private sub: OscillatorNode | null = null;
+  private whine: OscillatorNode | null = null;
+  private whineGain: GainNode | null = null;
+  private screechGain: GainNode | null = null;
+  private noise: AudioBuffer | null = null;
+  private samples: Partial<Record<SampleName, AudioBuffer>> = {};
+  private gear = 0;
+  muted = false;
+
+  constructor() {
+    try { this.muted = localStorage.getItem(MUTE_KEY) === "1"; } catch { /* storage off */ }
+  }
+
+  /** Deve ser chamado dentro de um clique/toque (regra dos navegadores). */
+  start() {
+    if (this.ctx) { void this.ctx.resume(); this.setMuted(this.muted); return; }
+    const Ctor: AC | undefined = window.AudioContext ?? (window as unknown as { webkitAudioContext?: AC }).webkitAudioContext;
+    if (!Ctor) return;
+    const ctx = new Ctor();
+    this.ctx = ctx;
+    const master = ctx.createGain();
+    master.gain.value = this.muted ? 0 : 0.8;
+    master.connect(ctx.destination);
+    this.master = master;
+
+    // ruído branco reutilizável
+    const buf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+    this.noise = buf;
+
+    // motor: dente de serra + sub grave, filtrado
+    const filter = ctx.createBiquadFilter(); filter.type = "lowpass"; filter.frequency.value = 700; filter.Q.value = 2;
+    const eg = ctx.createGain(); eg.gain.value = 0.0;
+    const saw = ctx.createOscillator(); saw.type = "sawtooth"; saw.frequency.value = 60;
+    const sub = ctx.createOscillator(); sub.type = "square"; sub.frequency.value = 30;
+    const subGain = ctx.createGain(); subGain.gain.value = 0.35;
+    saw.connect(filter); sub.connect(subGain); subGain.connect(filter); filter.connect(eg); eg.connect(master);
+    saw.start(); sub.start();
+    this.saw = saw; this.sub = sub; this.engineFilter = filter; this.engineGain = eg;
+
+    // assobio do turbo (sobe com a velocidade)
+    const w = ctx.createOscillator(); w.type = "sine"; w.frequency.value = 1500;
+    const wg = ctx.createGain(); wg.gain.value = 0;
+    w.connect(wg); wg.connect(master); w.start();
+    this.whine = w; this.whineGain = wg;
+
+    // pneu cantando (drift)
+    const sc = ctx.createBufferSource(); sc.buffer = buf; sc.loop = true;
+    const bp = ctx.createBiquadFilter(); bp.type = "bandpass"; bp.frequency.value = 2300; bp.Q.value = 3;
+    const sg = ctx.createGain(); sg.gain.value = 0;
+    sc.connect(bp); bp.connect(sg); sg.connect(master); sc.start();
+    this.screechGain = sg;
+
+    for (const name of ["turbo", "coin", "crash"] as const) void this.load(name);
+  }
+
+  private async load(name: SampleName) {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    try {
+      const res = await fetch(`/sounds/${name}.${SAMPLE_EXT}`);
+      if (!res.ok) return;
+      this.samples[name] = await ctx.decodeAudioData(await res.arrayBuffer());
+    } catch { /* sem arquivo: usa o som sintetizado */ }
+  }
+
+  setMuted(m: boolean) {
+    this.muted = m;
+    try { localStorage.setItem(MUTE_KEY, m ? "1" : "0"); } catch { /* storage off */ }
+    if (this.master && this.ctx) this.master.gain.setTargetAtTime(m ? 0 : 0.8, this.ctx.currentTime, 0.03);
+  }
+
+  /** Chamado todo frame durante a corrida. speed01 = velocidade / máxima. */
+  update(speed01: number, drifting: boolean, airborne: boolean, running: boolean) {
+    const ctx = this.ctx;
+    if (!ctx || !this.saw || !this.sub || !this.engineGain || !this.engineFilter || !this.whine || !this.whineGain || !this.screechGain) return;
+    const t = ctx.currentTime;
+    if (!running) {
+      this.engineGain.gain.setTargetAtTime(0, t, 0.08);
+      this.whineGain.gain.setTargetAtTime(0, t, 0.08);
+      this.screechGain.gain.setTargetAtTime(0, t, 0.05);
+      return;
+    }
+    // 5 marchas: a rotação sobe dentro de cada marcha e cai na troca (com o "stu-tu-tu-tu" do turbo)
+    const g = Math.min(4, Math.floor(speed01 * 5));
+    if (g > this.gear) this.play("turbo");
+    this.gear = g;
+    const rpm = 0.3 + ((speed01 * 5) % 1) * 0.7;
+    const f = (airborne ? 1.25 : 1) * (48 + rpm * 85 + speed01 * 40);
+    this.saw.frequency.setTargetAtTime(f, t, 0.04);
+    this.sub.frequency.setTargetAtTime(f / 2, t, 0.04);
+    this.engineFilter.frequency.setTargetAtTime(500 + rpm * 1400, t, 0.05);
+    this.engineGain.gain.setTargetAtTime(0.1 + rpm * 0.05, t, 0.05);
+    this.whine.frequency.setTargetAtTime(1500 + speed01 * 2600 + rpm * 500, t, 0.05);
+    this.whineGain.gain.setTargetAtTime(0.012 + speed01 * 0.018, t, 0.08);
+    this.screechGain.gain.setTargetAtTime(drifting ? 0.16 : 0, t, 0.04);
+  }
+
+  reset() { this.gear = 0; }
+
+  handle(ev: Ev) {
+    switch (ev) {
+      case "coin": this.play("coin"); break;
+      case "crash": this.play("crash"); break;
+      case "jump": this.whoosh(0.25, 900, 2400); break;
+      case "launch": this.whoosh(0.4, 500, 2600); this.play("turbo"); break;
+      case "land": this.thump(); break;
+      case "driftEnd": this.play("turbo"); break;
+      case "driftStart": break;
+    }
+  }
+
+  play(name: SampleName) {
+    if (!this.ctx || !this.master || this.muted) return;
+    const sample = this.samples[name];
+    if (sample) {
+      const src = this.ctx.createBufferSource(); src.buffer = sample; src.connect(this.master); src.start();
+      return;
+    }
+    if (name === "turbo") this.turboFlutter();
+    else if (name === "coin") this.ping();
+    else this.crash();
+  }
+
+  /** O "stu-tu-tu-tu": rajadas rápidas de ar que vão espaçando, e um sopro final (blow-off). */
+  private turboFlutter() {
+    const ctx = this.ctx, out = this.master, noise = this.noise;
+    if (!ctx || !out || !noise) return;
+    const t0 = ctx.currentTime;
+    const pulses = 7;
+    let t = t0;
+    for (let i = 0; i < pulses; i++) {
+      const src = ctx.createBufferSource(); src.buffer = noise;
+      const bp = ctx.createBiquadFilter(); bp.type = "bandpass"; bp.Q.value = 4;
+      bp.frequency.setValueAtTime(2800, t); bp.frequency.exponentialRampToValueAtTime(1500, t + 0.05);
+      const g = ctx.createGain();
+      const peak = 0.55 * (1 - i / (pulses + 2));
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(peak, t + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
+      src.connect(bp); bp.connect(g); g.connect(out);
+      src.start(t, Math.random(), 0.07);
+      t += 0.05 + i * 0.012;
+    }
+    // sopro final
+    const src = ctx.createBufferSource(); src.buffer = noise;
+    const hp = ctx.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 1800;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.28, t + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.45);
+    src.connect(hp); hp.connect(g); g.connect(out);
+    src.start(t, Math.random(), 0.5);
+  }
+
+  private ping() {
+    const ctx = this.ctx, out = this.master;
+    if (!ctx || !out) return;
+    const t = ctx.currentTime;
+    [988, 1319].forEach((hz, i) => {
+      const o = ctx.createOscillator(); o.type = "square"; o.frequency.value = hz;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t + i * 0.07);
+      g.gain.exponentialRampToValueAtTime(0.12, t + i * 0.07 + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + i * 0.07 + 0.18);
+      o.connect(g); g.connect(out); o.start(t + i * 0.07); o.stop(t + i * 0.07 + 0.2);
+    });
+  }
+
+  private crash() {
+    const ctx = this.ctx, out = this.master, noise = this.noise;
+    if (!ctx || !out || !noise) return;
+    const t = ctx.currentTime;
+    const src = ctx.createBufferSource(); src.buffer = noise;
+    const lp = ctx.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.setValueAtTime(3000, t); lp.frequency.exponentialRampToValueAtTime(200, t + 0.6);
+    const g = ctx.createGain(); g.gain.setValueAtTime(0.7, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.7);
+    src.connect(lp); lp.connect(g); g.connect(out); src.start(t, 0, 0.75);
+    const o = ctx.createOscillator(); o.type = "sine"; o.frequency.setValueAtTime(110, t); o.frequency.exponentialRampToValueAtTime(35, t + 0.4);
+    const og = ctx.createGain(); og.gain.setValueAtTime(0.8, t); og.gain.exponentialRampToValueAtTime(0.0001, t + 0.45);
+    o.connect(og); og.connect(out); o.start(t); o.stop(t + 0.5);
+  }
+
+  private thump() {
+    const ctx = this.ctx, out = this.master, noise = this.noise;
+    if (!ctx || !out || !noise || this.muted) return;
+    const t = ctx.currentTime;
+    const o = ctx.createOscillator(); o.type = "sine"; o.frequency.setValueAtTime(95, t); o.frequency.exponentialRampToValueAtTime(40, t + 0.18);
+    const g = ctx.createGain(); g.gain.setValueAtTime(0.6, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
+    o.connect(g); g.connect(out); o.start(t); o.stop(t + 0.25);
+    const src = ctx.createBufferSource(); src.buffer = noise;
+    const lp = ctx.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 900;
+    const ng = ctx.createGain(); ng.gain.setValueAtTime(0.25, t); ng.gain.exponentialRampToValueAtTime(0.0001, t + 0.15);
+    src.connect(lp); lp.connect(ng); ng.connect(out); src.start(t, 0, 0.2);
+  }
+
+  private whoosh(len: number, from: number, to: number) {
+    const ctx = this.ctx, out = this.master, noise = this.noise;
+    if (!ctx || !out || !noise || this.muted) return;
+    const t = ctx.currentTime;
+    const src = ctx.createBufferSource(); src.buffer = noise;
+    const bp = ctx.createBiquadFilter(); bp.type = "bandpass"; bp.Q.value = 1.2;
+    bp.frequency.setValueAtTime(from, t); bp.frequency.exponentialRampToValueAtTime(to, t + len);
+    const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.22, t + len * 0.3); g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+    src.connect(bp); bp.connect(g); g.connect(out); src.start(t, 0, len + 0.05);
+  }
+
+  stop() {
+    void this.ctx?.suspend();
+  }
+}
