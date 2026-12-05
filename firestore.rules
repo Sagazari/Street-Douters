@@ -21,11 +21,16 @@ service cloud.firestore {
         && request.resource.data.publicId is string
         && request.resource.data.wallet is number
         && request.resource.data.wallet >= 0;
+      // Primeira escolha de nome: permite somente mudar username de null
+      // para um nome válido. Carteira, ID e progresso permanecem intocados.
       allow update: if signedIn() && request.auth.uid == uid
         && request.resource.data.publicId == resource.data.publicId
-        && request.resource.data.wallet is number
-        && request.resource.data.wallet >= 0
-        && request.resource.data.username == resource.data.username;
+        && request.resource.data.wallet == resource.data.wallet
+        && resource.data.username == null
+        && request.resource.data.username is string
+        && request.resource.data.username.size() >= 3
+        && request.resource.data.username.size() <= 16
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['username']);
       allow delete: if false;
     }
 
