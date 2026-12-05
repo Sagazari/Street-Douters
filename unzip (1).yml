@@ -1,0 +1,64 @@
+name: Desempacotar ZIP
+
+on:
+  push:
+    paths:
+      - "*.zip"
+  workflow_dispatch:
+    inputs:
+      zip_file:
+        description: "Nome do .zip na raiz do repositório (vazio = todos os .zip)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  unzip:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Desempacotar
+        env:
+          ZIP_INPUT: ${{ inputs.zip_file }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          if [ -n "${ZIP_INPUT:-}" ]; then
+            zips=("$ZIP_INPUT")
+          else
+            zips=(*.zip)
+          fi
+          if [ ${#zips[@]} -eq 0 ]; then
+            echo "Nenhum .zip encontrado na raiz do repositório."
+            exit 1
+          fi
+          for z in "${zips[@]}"; do
+            echo "Desempacotando $z"
+            tmp="$(mktemp -d)"
+            # ignora .github do zip para não mexer nos workflows
+            unzip -q -o "$z" -x ".github/*" "*/.github/*" -d "$tmp"
+            mapfile -t items < <(find "$tmp" -mindepth 1 -maxdepth 1)
+            # se o zip tem uma única pasta na raiz, usa o conteúdo dela
+            if [ ${#items[@]} -eq 1 ] && [ -d "${items[0]}" ]; then
+              src="${items[0]}"
+            else
+              src="$tmp"
+            fi
+            cp -a "$src"/. .
+            rm -rf "$tmp"
+          done
+
+      - name: Commit dos arquivos extraídos
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Nada novo para commitar."
+          else
+            git commit -m "chore: desempacotar zip [skip ci]"
+            git push
+          fi
