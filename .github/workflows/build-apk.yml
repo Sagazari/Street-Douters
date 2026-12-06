@@ -6,7 +6,7 @@ name: Gerar APK
 on:
   workflow_dispatch:
     inputs:
-      site_url:
+      site_url: "https://streetdouters.onrender.com"
         description: "URL https do jogo hospedado (ex.: https://meujogo.onrender.com)"
         required: false
         default: ""
