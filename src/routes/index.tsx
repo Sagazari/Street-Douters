@@ -9,6 +9,7 @@ import { MissionsPanel } from '../components/Missions';
 import { Online } from '../components/Online';
 import { ProfileModal } from '../components/Profile';
 import { RankBadge } from '../components/RankBadge';
+import { Showcase } from '../components/Showcase';
 import { ChestModal, PromoModal } from '../components/Rewards';
 import { GameAudio } from '../game/audio';
 import { CARS, carById } from '../game/cars';
@@ -66,7 +67,7 @@ function Game() {
   const inGarage=phase==='menu'&&panel==='garage';
   appRef.current=app;
   viewRef.current=inGarage?previewLook:equippedLook;
-  liftRef.current=inGarage?0.17:0;
+  liftRef.current=0;
   const rk=rankOf(app.xp);
   const claimable=app.missions.ids.filter(id=>missionDone(app.missions,id)&&!app.missions.claimed.includes(id)).length;
   function setPanel(p:Panel){
@@ -212,7 +213,7 @@ function Game() {
         <div className="menu-foot"><span>DRIFT · SALTO DUPLO · CORRIDA INFINITA</span><Button variant="link" onClick={()=>setHelp(true)} className="controls-link">Controles <ArrowUp/></Button></div>
       </section>
     </>}
-    {inGarage&&<Garage look={previewLook} setLook={setPreviewLook} onClose={()=>setPanel('none')} />}
+    {inGarage&&<><div className="garage-view"><Showcase cars={[{look:previewLook}]} cols={1} className="showcase" interactive /><small className="drag-hint">Arraste para girar o carro</small></div><Garage look={previewLook} setLook={setPreviewLook} onClose={()=>setPanel('none')} /></>}
     {phase==='menu'&&panel==='account'&&<AccountPanel onClose={()=>setPanel('none')} />}
     {phase==='menu'&&panel==='missions'&&<MissionsPanel onClose={()=>setPanel('none')} />}
     {phase==='menu'&&panel==='friends'&&<FriendsPanelAlias onClose={()=>setPanel('none')} onOpenProfile={p=>setProfileOf(p)} />}

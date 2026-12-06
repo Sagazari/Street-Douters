@@ -531,6 +531,34 @@ body {font-family:var(--font-body);letter-spacing:0;}
   .speedometer>strong {font-size:34px;} .speed-bars {display:none;}
   .menu-bottom {width:300px;bottom:12px;} .menu-title {top:14%;} .menu-title h1 {font-size:56px;}
   .board {top:62px;} .countdown {font-size:110px;}
-  .garage {left:auto;right:0;transform:none;top:56px;bottom:0;width:min(46%,420px);max-height:none;border-radius:10px 0 0 10px;border-top-width:1px;border-left:3px solid var(--primary);}
+  .garage {left:auto;right:0;transform:none;top:56px;bottom:0;width:min(46%,420px);max-height:none;height:auto;border-radius:10px 0 0 10px;border-top-width:1px;border-left:3px solid var(--primary);}
   .lobby-top {padding:0 70px;} .lobby-code strong {font-size:22px;} .lobby-names {bottom:26%;}
+}
+
+/* =====================  Ajustes: nada tampa o que importa, carro giratório  ===================== */
+.showcase.interactive {cursor:grab;touch-action:none;} .showcase.interactive:active {cursor:grabbing;}
+.drag-hint {position:absolute;left:0;right:0;bottom:8px;text-align:center;font-size:10px;letter-spacing:1px;color:var(--muted-foreground);pointer-events:none;}
+.profile-car {position:relative;}
+/* Garagem: o carro fica do lado e o painel do outro; nunca um por cima do outro */
+.garage-view {position:absolute;z-index:5;left:0;right:0;top:64px;bottom:62%;background:#0b0f1e;} .garage-view .showcase {position:absolute;inset:0;}
+.garage {max-height:62%;}
+/* Menu: os botões laterais ficam nas bordas e o conteúdo respeita o espaço deles */
+.rail-btn {width:58px;} .rail-icon {width:50px;height:48px;border-radius:11px;} .rail-icon svg {width:23px;height:23px;} .rail-label {font-size:9px;max-width:60px;}
+.lobby-names {bottom:9%;}
+@media(max-width:600px) and (orientation:portrait) {
+  .rail {top:132px;gap:8px;} .rail-icon {width:44px;height:42px;} .rail-label {display:none;} .rail-btn {width:46px;}
+  .menu-title h1 {font-size:54px;} .menu-title h1 i {font-size:34px;right:-30px;} .menu-title {top:20%;} .menu-title p {margin-top:12px;font-size:11px;}
+  .menu-bottom {width:calc(100% - 110px);} .level-bar {top:68px;} .level-bar>span {min-width:84px;}
+}
+@media(orientation:landscape) and (max-height:600px) {
+  /* os botões laterais reservam ~86px de cada lado: título à esquerda e painel à direita não ficam embaixo deles */
+  .menu-title {left:94px;top:24%;} .menu-bottom {right:94px;width:300px;}
+  .rail {top:66px;gap:5px;} .level-bar {top:56px;left:50%;transform:translateX(-50%);}
+  .garage-view {right:min(46%,420px);top:56px;bottom:0;left:0;} .garage {top:56px;}
+}
+@media(orientation:landscape) and (max-height:560px) {
+  /* durante a corrida: botões menores e mais transparentes, velocímetro fora do meio da pista */
+  .drive-button {width:74px;height:66px;opacity:0.72;} .steering-controls,.action-controls {gap:10px;}
+  .speedometer {left:max(18px,env(safe-area-inset-left));bottom:92px;transform:none;}
+  .speedometer>strong {font-size:28px;}
 }

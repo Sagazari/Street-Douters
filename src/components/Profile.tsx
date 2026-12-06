@@ -25,7 +25,7 @@ export function ProfileModal({ profile, onClose }: { profile: PublicProfile; onC
     <div className="modal-scrim">
       <section className="profile-card">
         <Button variant="ghost" size="icon" className="close-help" onClick={onClose} aria-label="Fechar perfil"><X /></Button>
-        <div className="profile-car"><Showcase cars={[{ look }]} cols={1} className="showcase profile-canvas" /></div>
+        <div className="profile-car"><Showcase cars={[{ look }]} cols={1} className="showcase profile-canvas" interactive /><small className="drag-hint">Arraste para girar o carro</small></div>
         <div className="profile-info">
           <small>PERFIL</small>
           <h2>{profile.username ?? "Jogador sem nome"}</h2>

@@ -55,7 +55,7 @@ export type Ev = "coin" | "crash" | "jump" | "launch" | "land" | "driftStart" | 
 /** pedaços voando depois de uma batida (cones, caixas) */
 export type Debris = { kind: "cone" | "plank"; x: number; y: number; z: number; vx: number; vy: number; vz: number; rot: number; spin: number; age: number };
 /** marcas de pneu e fumaça saindo das rodas de trás */
-export type Mark = { ax: number; az: number; bx: number; bz: number };
+export type Mark = { ax: number; az: number; bx: number; bz: number; t: number; k: number };
 export type Puff = { x: number; y: number; z: number; vx: number; vy: number; vz: number; age: number; life: number; size: number };
 export type CarStats = { maxSpeed: number; turn: number; drift: number };
 export const DEFAULT_STATS: CarStats = { maxSpeed: MAX_SPEED, turn: 1, drift: 1 };
@@ -157,34 +157,39 @@ function tickStep(s: State, dt: number, input: Input, rnd: () => number): void {
   let vF = c.vx * fx + c.vz * fz;
   let vR = c.vx * rx + c.vz * rz;
   if (grounded) {
-    // engine pulls toward the target speed; sliding scrubs speed
+    // engine pulls toward the target speed
     vF += (s.target - vF) * (1 - Math.exp(-ENGINE * dt / 4));
-    const speed = Math.max(vF, 4);
-    const beta = Math.atan2(vR, speed); // body slip angle
-    // lane-keeping / counter-steer assist so touch controls stay drivable
-    let steerCmd = c.steer;
-    if (wantDrift) steerCmd += Math.max(-1, Math.min(1, beta * 1.7)) * (1 - 0.3 * Math.abs(c.steer));
-    else steerCmd += -Math.max(-1, Math.min(1, Math.atan2(c.vx, Math.max(c.vz, 4)) * 3.2)) * (1 - Math.abs(c.steer));
-    steerCmd = Math.max(-1, Math.min(1, steerCmd));
-    const delta = steerCmd * MAX_STEER / (1 + vF / 22) * s.stats.turn * (wantDrift ? 0.7 : 1);
-    // slip angles at each axle and lateral tire forces (saturating = real grip limit)
-    const w = c.yawRate;
-    const alphaF = Math.atan2(vR + AXLE * w, speed) - delta;
-    const alphaR = Math.atan2(vR - AXLE * w, speed);
-    const gripR = GRIP_AXLE * (wantDrift ? SLIDE_GRIP / Math.max(0.7, s.stats.drift) : 1.35);
-    const fyF = -Math.max(-GRIP_AXLE, Math.min(GRIP_AXLE, CORNER_STIFF * alphaF));
-    const fyR = -Math.max(-gripR, Math.min(gripR, CORNER_STIFF * alphaR));
-    vR += (fyF * Math.cos(delta) + fyR - vF * w) * dt;
-    vF += (w * vR - Math.min(Math.abs(vR), 12) * (wantDrift ? 0.9 : 0.25) * Math.sign(vF)) * dt;
-    c.yawRate += ((AXLE * fyF * Math.cos(delta) - AXLE * fyR) / YAW_INERTIA) * dt;
-    // freio de mão: o traseiro solta e a traseira do carro "chuta" para fora da curva
-    if (wantDrift) c.yawRate += c.steer * 2.4 * Math.min(1, vF / 14) * dt;
-    // keep the nose from spinning all the way around
-    const yawLimit = wantDrift ? 0.5 : 0.8;
-    if (Math.abs(c.yaw) > yawLimit) c.yawRate -= Math.sign(c.yaw) * 30 * (Math.abs(c.yaw) - yawLimit) * dt;
-    c.yawRate *= Math.exp(-0.9 * dt);
-    c.yaw += c.yawRate * dt;
-    c.yaw = Math.max(-MAX_YAW - 0.4, Math.min(MAX_YAW + 0.4, c.yaw));
+    if (!wantDrift) {
+      // dirigir normal: o jeito arcade clássico (respondeu bem, é o que o jogo sempre teve)
+      vR *= Math.exp(-GRIP * dt);
+      const turn = TURN * s.stats.turn * Math.min(1, vF / 8);
+      const before = c.yaw;
+      c.yaw += c.steer * turn * dt;
+      c.yaw *= Math.exp(-0.6 * dt); // self-centering
+      c.yaw = Math.max(-MAX_YAW, Math.min(MAX_YAW, c.yaw));
+      c.yawRate = (c.yaw - before) / dt; // o drift começa continuando esse giro
+    } else {
+      // drift: modelo de pneus (a traseira solta e o carro desliza seguindo o caminho das rodas de trás)
+      const speed = Math.max(vF, 4);
+      const beta = Math.atan2(vR, speed); // ângulo de escorregamento do corpo
+      // contra-esterço automático para o drift não virar peão
+      const steerCmd = Math.max(-1, Math.min(1, c.steer + Math.max(-1, Math.min(1, beta * 1.7)) * (1 - 0.3 * Math.abs(c.steer))));
+      const delta = steerCmd * MAX_STEER / (1 + vF / 22) * s.stats.turn * 0.7;
+      const w = c.yawRate;
+      const alphaF = Math.atan2(vR + AXLE * w, speed) - delta;
+      const alphaR = Math.atan2(vR - AXLE * w, speed);
+      const gripR = GRIP_AXLE * (SLIDE_GRIP / Math.max(0.7, s.stats.drift));
+      const fyF = -Math.max(-GRIP_AXLE, Math.min(GRIP_AXLE, CORNER_STIFF * alphaF));
+      const fyR = -Math.max(-gripR, Math.min(gripR, CORNER_STIFF * alphaR));
+      vR += (fyF * Math.cos(delta) + fyR - vF * w) * dt;
+      vF += (w * vR - Math.min(Math.abs(vR), 12) * 0.9 * Math.sign(vF)) * dt;
+      c.yawRate += ((AXLE * fyF * Math.cos(delta) - AXLE * fyR) / YAW_INERTIA) * dt;
+      c.yawRate += c.steer * 2.4 * Math.min(1, vF / 14) * dt; // chute da traseira
+      if (Math.abs(c.yaw) > 0.5) c.yawRate -= Math.sign(c.yaw) * 30 * (Math.abs(c.yaw) - 0.5) * dt;
+      c.yawRate *= Math.exp(-0.9 * dt);
+      c.yaw += c.yawRate * dt;
+      c.yaw = Math.max(-MAX_YAW - 0.4, Math.min(MAX_YAW + 0.4, c.yaw));
+    }
   } else {
     c.yaw += c.yawRate * dt;
     c.yawRate *= Math.exp(-1.2 * dt);
@@ -350,8 +355,9 @@ function tickStep(s: State, dt: number, input: Input, rnd: () => number): void {
     const wheelAt = (lx: number): [number, number] => [c.x + lx * cy - WHEEL_Z * sy, c.z - lx * sy - WHEEL_Z * cy];
     const L = wheelAt(-WHEEL_X), R = wheelAt(WHEEL_X);
     if (sliding && !c.air) {
-      if (s.lastL) s.marks.push({ ax: s.lastL[0], az: s.lastL[1], bx: L[0], bz: L[1] });
-      if (s.lastR) s.marks.push({ ax: s.lastR[0], az: s.lastR[1], bx: R[0], bz: R[1] });
+      const k = Math.min(1, slip / 7);
+      if (s.lastL) s.marks.push({ ax: s.lastL[0], az: s.lastL[1], bx: L[0], bz: L[1], t: s.time, k });
+      if (s.lastR) s.marks.push({ ax: s.lastR[0], az: s.lastR[1], bx: R[0], bz: R[1], t: s.time, k });
       s.lastL = L; s.lastR = R;
       for (const w of [L, R]) {
         if (rnd() < dt * 38) s.smoke.push({ x: w[0], y: 0.15, z: w[1], vx: (rnd() - 0.5) * 1.5 - c.vx * 0.08, vy: 0.8 + rnd() * 1.2, vz: -c.vz * 0.18 + (rnd() - 0.5), age: 0, life: 0.7 + rnd() * 0.6, size: 0.5 + rnd() * 0.5 });

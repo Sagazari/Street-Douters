@@ -9,7 +9,11 @@ import { Lobby } from "./Lobby";
 import { getServerState, getState, subscribe } from "../lib/store";
 
 type View = "home" | "create" | "join" | "search" | "lobby";
-const errMsg = (e: unknown) => (e instanceof Error && e.message ? e.message : "Algo deu errado. Tente de novo.");
+const errMsg = (e: unknown) => {
+  const m = e instanceof Error ? e.message : "";
+  if (/permission|permiss/i.test(m)) return "O Firebase recusou o acesso. Publique o firestore.rules novo na aba Regras do Firestore (e confira se entrou com o Google).";
+  return m || "Algo deu errado. Tente de novo.";
+};
 
 function Toggle({ on, label, onClick, disabled }: { on: boolean; label: string; onClick: () => void; disabled?: boolean | undefined }) {
   return <button type="button" className={`seg ${on ? "on" : ""}`} aria-pressed={on} disabled={disabled} onClick={onClick}>{label}</button>;

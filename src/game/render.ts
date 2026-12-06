@@ -99,6 +99,9 @@ function drawCar(c: CanvasRenderingContext2D, cam: Camera, s: State, p: Palette,
   const hoodColor = spec.id === 'ae86' ? '#1c1c1f' : LIGHT;
   const nearSide = ((cam.x - car.x) * cy - (cam.z - car.z) * sy) > 0 ? 1 : -1;
   const farSide = -nearSide;
+  // o carro agora pode ser visto de qualquer ângulo (vitrine giratória): detalhes só do lado que a câmera enxerga
+  const seeRear = ((cam.x - car.x) * sy + (cam.z - car.z) * cy) < 0;
+  const seeFront = !seeRear;
 
   // ground shadow (anchored to the ground / ramp, shrinks while airborne)
   const groundY = car.ramp && !menu ? car.y : 0.01;
@@ -181,8 +184,12 @@ function drawCar(c: CanvasRenderingContext2D, cam: Camera, s: State, p: Palette,
   ];
   faces(c, cam, glassFaces);
   // window glare + pillars + third brake light
-  poly([[-rw * 0.7, belt + 0.05, rearBase + 0.02], [-rw * 0.2, belt + 0.05, rearBase + 0.02], [-rr * 0.05, roofH - 0.04, roofRear + 0.01], [-rr * 0.55, roofH - 0.04, roofRear + 0.01]], 'rgba(255,255,255,0.16)');
-  poly([[-0.3, belt + 0.02, rearBase + 0.015], [0.3, belt + 0.02, rearBase + 0.015], [0.3, belt + 0.06, rearBase + 0.015], [-0.3, belt + 0.06, rearBase + 0.015]], p.tail);
+  if (seeRear) {
+    poly([[-rw * 0.7, belt + 0.05, rearBase + 0.02], [-rw * 0.2, belt + 0.05, rearBase + 0.02], [-rr * 0.05, roofH - 0.04, roofRear + 0.01], [-rr * 0.55, roofH - 0.04, roofRear + 0.01]], 'rgba(255,255,255,0.16)');
+    poly([[-0.3, belt + 0.02, rearBase + 0.015], [0.3, belt + 0.02, rearBase + 0.015], [0.3, belt + 0.06, rearBase + 0.015], [-0.3, belt + 0.06, rearBase + 0.015]], p.tail);
+  } else {
+    poly([[-rw * 0.2, belt + 0.05, frontBase - 0.02], [rw * 0.55, belt + 0.05, frontBase - 0.02], [rr * 0.5, roofH - 0.04, roofFront - 0.01], [-rr * 0.1, roofH - 0.04, roofFront - 0.01]], 'rgba(255,255,255,0.14)');
+  }
   for (const sign of [-1, 1]) {
     poly([[sign * rw, belt, (rearBase + roofRear) / 2 - 0.22], [sign * rr, roofH, roofRear - 0.02], [sign * (rr - 0.07), roofH, roofRear - 0.02], [sign * (rw - 0.07), belt, (rearBase + roofRear) / 2 - 0.22]], DARK);
     const m = at(sign * (hw + 0.1), belt + 0.16, 0.42);
@@ -211,6 +218,7 @@ function drawCar(c: CanvasRenderingContext2D, cam: Camera, s: State, p: Palette,
 
   // ---- rear face: bumper, diffuser, lamps, plate, exhaust
   const rz = -hl - 0.012;
+  if (seeRear) {
   poly([[-hw * 0.94, 0.31, rz], [hw * 0.94, 0.31, rz], [hw * 0.94, 0.4, rz], [-hw * 0.94, 0.4, rz]], '#15161a');
   for (let i = -3; i <= 3; i++) poly([[i * 0.2 - 0.012, 0.31, rz - 0.004], [i * 0.2 + 0.012, 0.31, rz - 0.004], [i * 0.2 + 0.012, 0.4, rz - 0.004], [i * 0.2 - 0.012, 0.4, rz - 0.004]], '#2d2e33');
   poly([[-hw * 0.9, 0.66, rz], [hw * 0.9, 0.66, rz], [hw * 0.9, 0.665, rz], [-hw * 0.9, 0.665, rz]], DARK);
@@ -242,6 +250,7 @@ function drawCar(c: CanvasRenderingContext2D, cam: Camera, s: State, p: Palette,
     const ex = project(cam, at(x, 0.27, rz - 0.04));
     if (ex) { const rad = Math.max(1.3, cam.f / ex.d * 0.07); c.fillStyle = '#d4d8de'; c.beginPath(); c.arc(ex.x, ex.y, rad, 0, Math.PI * 2); c.fill(); c.fillStyle = '#0b0b0d'; c.beginPath(); c.arc(ex.x, ex.y, rad * 0.62, 0, Math.PI * 2); c.fill(); }
   }
+  }
   // chamas no escapamento
   if (fxe?.fx === 'flames') {
     const flick = 0.55 + 0.45 * Math.abs(Math.sin(s.time * 41)) + 0.25 * Math.abs(Math.sin(s.time * 67));
@@ -251,8 +260,36 @@ function drawCar(c: CanvasRenderingContext2D, cam: Camera, s: State, p: Palette,
       poly([[x - 0.05, 0.27, rz - 0.05], [x + 0.05, 0.27, rz - 0.05], [x, 0.27, rz - 0.05 - len * 0.55]], fxe.color2 ?? '#ffe14a');
     }
   }
-  // nose lamps
-  for (const sign of [-1, 1]) poly([[sign * hw * 0.42, 0.5, hl + 0.01], [sign * hw * 0.88, 0.5, hl + 0.01], [sign * hw * 0.88, 0.62, hl + 0.01], [sign * hw * 0.42, 0.62, hl + 0.01]], p.lamp);
+  // ---- frente: grade, faróis, entrada de ar, placa e setas (visível na vitrine giratória)
+  if (seeFront) {
+    const fz = hl + 0.012;
+    poly([[-hw * 0.52, 0.4, fz], [hw * 0.52, 0.4, fz], [hw * 0.52, 0.55, fz], [-hw * 0.52, 0.55, fz]], '#0b0c0f');
+    for (let i = -4; i <= 4; i++) poly([[i * 0.11 - 0.008, 0.4, fz + 0.004], [i * 0.11 + 0.008, 0.4, fz + 0.004], [i * 0.11 + 0.008, 0.55, fz + 0.004], [i * 0.11 - 0.008, 0.55, fz + 0.004]], '#2b2d33');
+    poly([[-hw * 0.82, 0.3, fz], [hw * 0.82, 0.3, fz], [hw * 0.82, 0.39, fz], [-hw * 0.82, 0.39, fz]], '#08090b');
+    for (let i = -5; i <= 5; i++) poly([[i * 0.14 - 0.01, 0.3, fz + 0.004], [i * 0.14 + 0.01, 0.3, fz + 0.004], [i * 0.14 + 0.01, 0.39, fz + 0.004], [i * 0.14 - 0.01, 0.39, fz + 0.004]], '#23252b');
+    poly([[-hw * 0.9, 0.27, fz + 0.02], [hw * 0.9, 0.27, fz + 0.02], [hw * 0.9, 0.31, fz + 0.02], [-hw * 0.9, 0.31, fz + 0.02]], '#121317');
+    for (const sign of [-1, 1]) {
+      const cx = sign * hw * 0.68;
+      if (spec.popUps) {
+        poly([[cx - 0.26, 0.56, fz], [cx + 0.26, 0.56, fz], [cx + 0.26, hood, fz], [cx - 0.26, hood, fz]], DARK);
+        poly([[cx - 0.22, 0.6, fz + 0.004], [cx + 0.22, 0.6, fz + 0.004], [cx + 0.22, 0.61, fz + 0.004], [cx - 0.22, 0.61, fz + 0.004]], '#050506');
+      } else if (spec.lamps === 'round4') {
+        disc(cx, 0.6, fz, 0.16, '#d9dde3', 14); disc(cx, 0.6, fz + 0.004, 0.115, p.lamp, 14); disc(cx - 0.03, 0.63, fz + 0.008, 0.035, '#ffffff', 8);
+      } else if (spec.lamps === 'bar') {
+        poly([[cx - 0.3, 0.55, fz], [cx + 0.3, 0.57, fz], [cx + 0.3, 0.64, fz], [cx - 0.3, 0.62, fz]], '#d9dde3');
+        poly([[cx - 0.27, 0.57, fz + 0.004], [cx + 0.27, 0.58, fz + 0.004], [cx + 0.27, 0.61, fz + 0.004], [cx - 0.27, 0.6, fz + 0.004]], p.lamp);
+      } else if (spec.lamps === 'twin') {
+        disc(cx - 0.12, 0.6, fz, 0.1, p.lamp, 12); disc(cx + 0.14, 0.6, fz, 0.1, p.lamp, 12);
+        poly([[cx - 0.3, 0.49, fz], [cx + 0.3, 0.49, fz], [cx + 0.3, 0.7, fz], [cx - 0.3, 0.7, fz]], 'rgba(255,255,255,0.12)');
+      } else {
+        poly([[cx - 0.32, 0.56, fz], [cx + 0.32, 0.55, fz], [cx + 0.32, 0.64, fz], [cx - 0.32, 0.62, fz]], p.lamp);
+      }
+      poly([[sign * hw * 0.9 - 0.07, 0.46, fz], [sign * hw * 0.9 + 0.07, 0.46, fz], [sign * hw * 0.9 + 0.07, 0.52, fz], [sign * hw * 0.9 - 0.07, 0.52, fz]], '#ffb020');
+      disc(sign * hw * 0.62, 0.34, fz + 0.01, 0.045, '#fff2b0', 8);
+    }
+    poly([[-0.22, 0.31, fz + 0.03], [0.22, 0.31, fz + 0.03], [0.22, 0.41, fz + 0.03], [-0.22, 0.41, fz + 0.03]], '#e8eaee');
+    poly([[-0.2, 0.33, fz + 0.034], [0.2, 0.33, fz + 0.034], [0.2, 0.39, fz + 0.034], [-0.2, 0.39, fz + 0.034]], '#2a2c33');
+  }
   wheel(nearSide, -hl * 0.64, false); wheel(nearSide, hl * 0.64, true);
 }
 function obstacle(c: CanvasRenderingContext2D,cam:Camera,o:Obj,p:Palette,time:number) {
@@ -356,11 +393,18 @@ export function draw(c:CanvasRenderingContext2D,s:State,w:number,h:number,p:Pale
   }else s.objs.filter(o=>!o.hit&&o.z+(o.kind==='truck'?TRUCK_LEN/2+1:3)>cam.z+1).forEach(o=>items.push({z:o.z,draw:()=>obstacle(c,cam,o,p,s.time)}));
   // marcas de pneu (seguem o caminho real das rodas de trás)
   const fxl=effectById(look.effect);
-  const markColor=fxl?.fx==='trail'?withAlpha(fxl.color,0.85):'rgba(12,12,14,0.5)';
+  const trailFx=fxl?.fx==='trail';
   for(const m of s.marks){
-    if(m.bz<cam.z+0.6||m.bz>cam.z+140)continue;
-    const dx=m.bx-m.ax,dz=m.bz-m.az,len=Math.hypot(dx,dz)||1,nx=dz/len*0.1,nz=-dx/len*0.1;
-    polygon(c,cam,[[m.ax-nx,0.035,m.az-nz],[m.ax+nx,0.035,m.az+nz],[m.bx+nx,0.035,m.bz+nz],[m.bx-nx,0.035,m.bz-nz]],markColor);
+    if(m.bz<cam.z+0.6||m.bz>cam.z+150)continue;
+    const age=s.time-m.t,fade=Math.max(0,1-age/5);
+    if(fade<=0.02)continue;
+    const dx=m.bx-m.ax,dz=m.bz-m.az,len=Math.hypot(dx,dz)||1,ux=dx/len,uz=dz/len,nx=uz,nz=-ux;
+    const a0=Math.min(1,0.15+m.k*0.85)*fade;
+    // 3 camadas: borda larga e fraca, miolo escuro e leve prolongamento nas pontas = rastro macio, sem cara de faixa dura
+    for(const [w,al,ext] of [[0.24,0.12,0.18],[0.15,0.22,0.1],[0.08,0.3,0.04]] as const){
+      const col=trailFx?withAlpha(fxl.color,Math.min(1,al*a0*2.2)):`rgba(10,10,12,${(al*a0*1.7).toFixed(3)})`;
+      polygon(c,cam,[[m.ax-nx*w-ux*ext,0.035,m.az-nz*w-uz*ext],[m.ax+nx*w-ux*ext,0.035,m.az+nz*w-uz*ext],[m.bx+nx*w+ux*ext,0.035,m.bz+nz*w+uz*ext],[m.bx-nx*w+ux*ext,0.035,m.bz-nz*w+uz*ext]],col);
+    }
   }
   const smokeColor=fxl?.fx==='smoke'?fxl.color:'#e6e6ea';
   for(const q of s.smoke){
@@ -414,7 +458,7 @@ export function sceneryPalette(base: Palette, id: Scenery): Palette {
 
 export type ShowCar = { look: Look; empty?: boolean };
 /** Vitrine: carros lado a lado, cada um centralizado na sua coluna (lobby estilo squad, perfil, garagem). */
-export function drawShowcase(c: CanvasRenderingContext2D, w: number, h: number, p: Palette, t: number, cars: ShowCar[], cols = cars.length) {
+export function drawShowcase(c: CanvasRenderingContext2D, w: number, h: number, p: Palette, t: number, cars: ShowCar[], cols = cars.length, spin = 0) {
   const bg = c.createLinearGradient(0, 0, 0, h);
   bg.addColorStop(0, '#0b0f1e'); bg.addColorStop(0.55, '#1a2140'); bg.addColorStop(1, '#0a0c14');
   c.fillStyle = bg; c.fillRect(0, 0, w, h);
@@ -424,8 +468,9 @@ export function drawShowcase(c: CanvasRenderingContext2D, w: number, h: number, 
     g.addColorStop(0, i % 2 ? 'rgba(255,200,60,0.18)' : 'rgba(80,160,255,0.16)'); g.addColorStop(1, 'rgba(0,0,0,0)');
     c.fillStyle = g; c.fillRect(0, 0, w, h);
   }
-  const camZ = -12, camY = 2.2, horizon = h * 0.36;
-  const f = Math.min((w / cols * 0.66 / 3.2) * -camZ, h * 2.2);
+  const camZ = -12, camY = 2.2;
+  const unit = Math.min(w / cols * 0.66 / 3.2, h * 0.42 / 1.9); // pixels por metro: o carro sempre cabe inteiro
+  const f = unit * -camZ, horizon = h * 0.8 - camY * unit;
   const cam: Camera = { x: 0, y: camY, z: camZ, f, horizon, w, h };
   // piso brilhante
   const floor = c.createLinearGradient(0, horizon, 0, h);
@@ -445,7 +490,8 @@ export function drawShowcase(c: CanvasRenderingContext2D, w: number, h: number, 
     }
     if (sc.empty) return;
     const sim = initial(); sim.time = t;
-    sim.car.x = x; sim.car.z = 0; sim.car.yaw = -0.5 + Math.sin(t * 0.7 + i) * 0.09; sim.car.vz = 12;
+    sim.car.x = x; sim.car.z = 0; const yaw = 2.55 + spin + Math.sin(t * 0.7 + i) * 0.04; // começa de frente, em 3/4; o dedo gira o carro
+    sim.car.yaw = yaw; sim.car.vz = 12;
     sim.drifting = sc.look.effect !== null && Math.sin(t * 1.3 + i) > 0.2;
     drawCar(c, cam, sim, p, carById(sc.look.car), true, sc.look);
     // partículas do efeito equipado (fumaça/faíscas/rastro) animadas só para a vitrine
@@ -453,7 +499,8 @@ export function drawShowcase(c: CanvasRenderingContext2D, w: number, h: number, 
     if (fx && (fx.fx === 'smoke' || fx.fx === 'sparks' || fx.fx === 'trail')) {
       for (let k = 0; k < 10; k++) {
         const age = ((t * 0.9 + k / 10) % 1);
-        const pr = project(cam, [x - 0.9 + Math.sin(k * 3.1) * 0.5 - age * 0.5, 0.25 + age * (fx.fx === 'sparks' ? 0.4 : 1.1), -1.7 - age * (fx.fx === 'trail' ? 3.5 : 1.2)]);
+        const lx = -0.9 + Math.sin(k * 3.1) * 0.5, lz = -1.7 - age * (fx.fx === 'trail' ? 3.5 : 1.2);
+        const pr = project(cam, [x + lx * Math.cos(yaw) + lz * Math.sin(yaw), 0.25 + age * (fx.fx === 'sparks' ? 0.4 : 1.1), -lx * Math.sin(yaw) + lz * Math.cos(yaw)]);
         if (!pr) continue;
         const r = Math.max(2, (0.25 + age * 0.9) * cam.f / pr.d * 0.5);
         c.globalAlpha = (1 - age) * (fx.fx === 'sparks' ? 1 : 0.5);
