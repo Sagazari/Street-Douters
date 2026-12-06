@@ -1,7 +1,7 @@
-// Controla uma partida online em andamento: baixa latência (90ms), colisão física e retorno ao lobby.
+// Controla uma partida online em andamento: envia sua posição, recebe a dos outros e decide o vencedor.
 import { GhostTracker, evaluate, mulberry32, type Live, type Room } from "../game/match";
 import type { Ghost } from "../game/render";
-import { applyCarBump, type State } from "../game/engine";
+import type { State } from "../game/engine";
 import { finishRoom, pushLive, watchLive, watchRoom } from "./rooms";
 
 export type BoardRow = { id: string; name: string; z: number; alive: boolean; me: boolean };
@@ -23,16 +23,12 @@ export class MatchRunner {
   }
 
   async connect() {
-    this.offs.push(await watchLive(this.room.code, (id, l) => {
-      this.live[id] = l;
-      this.tracker.push(id, l, performance.now());
-    }));
+    this.offs.push(await watchLive(this.room.code, (id, l) => { this.live[id] = l; this.tracker.push(id, l, performance.now()); }));
     this.offs.push(await watchRoom(this.room.code, (r) => {
       if (this.ended) return;
       if (!r || r.status === "finished") this.end(r?.winner ?? null);
     }));
   }
-
   disconnect() { this.offs.forEach((o) => o()); this.offs = []; }
 
   private end(winner: string | null) {
@@ -41,57 +37,35 @@ export class MatchRunner {
     this.onEnd(winner);
   }
 
+  /** Segundos restantes da contagem inicial (0 = largou). */
   countdown(now = performance.now()) { return Math.max(0, Math.ceil((this.goAt - now) / 1000)); }
 
-  tick(
-    s: State,
-    name: string,
-    car: string,
-    visuals: { skin?: string; wheel?: string; effect?: string },
-    now = performance.now()
-  ) {
+  /** Chamar todo frame. */
+  tick(s: State, name: string, car: string, now = performance.now()) {
     if (this.ended) return;
     const dead = s.over;
-
-    const frames = this.tracker.frame(now, this.uid);
-    for (const g of frames) {
-      if (g.alive) applyCarBump(s, g.x, g.z, g.vx);
-    }
-
-    if (now - this.lastSend > 90 || (dead && !this.sentDead)) {
+    if (now - this.lastSend > 330 || (dead && !this.sentDead)) {
       this.lastSend = now;
       if (dead) this.sentDead = true;
       const c = s.car;
       const prev = this.live[this.uid];
       const l: Live = {
-        x: c.x, y: c.y, z: c.z, yaw: c.yaw, pitch: c.pitch, vx: c.vx, vz: c.vz,
-        alive: !dead,
-        score: Math.floor(c.z / 2) + s.coins * 10 + Math.floor(s.driftPts),
-        car, name,
-        skin: visuals.skin, wheel: visuals.wheel, effect: visuals.effect,
-        t: Date.now(),
-        diedAt: dead ? (prev?.diedAt ?? Date.now()) : null,
+        x: c.x, y: c.y, z: c.z, yaw: c.yaw, pitch: c.pitch, vx: c.vx, vz: c.vz, alive: !dead, score: Math.floor(c.z / 2) + s.coins * 10 + Math.floor(s.driftPts),
+        car, name, t: Date.now(), diedAt: dead ? (prev?.diedAt ?? Date.now()) : null,
       };
       this.live[this.uid] = l;
-      void pushLive(this.room.code, this.uid, l).catch(() => {});
+      void pushLive(this.room.code, this.uid, l).catch(() => { /* rede instável: tenta no próximo envio */ });
     }
-
-    if (now - this.lastEval > 450) {
+    if (now - this.lastEval > 500) {
       this.lastEval = now;
       const elapsed = Date.now() - this.startedAt;
       const r = evaluate(this.room.settings.mode, Object.keys(this.room.players), this.live, Date.now(), elapsed);
-      if (r.over) {
-        void finishRoom(this.room.code, r.winner).catch(() => {});
-        this.end(r.winner);
-      }
+      if (r.over) { void finishRoom(this.room.code, r.winner).catch(() => { /* outro jogador já encerrou */ }); this.end(r.winner); }
     }
   }
 
   ghosts(now = performance.now()): Ghost[] {
-    return this.tracker.frame(now, this.uid).map((g) => ({
-      name: g.name, carId: g.carId, x: g.x, y: g.y, z: g.z, yaw: g.yaw, pitch: g.pitch, alive: g.alive,
-      skin: g.skin, wheel: g.wheel, effect: g.effect,
-    }));
+    return this.tracker.frame(now, this.uid).map((g) => ({ name: g.name, carId: g.carId, x: g.x, y: g.y, z: g.z, yaw: g.yaw, pitch: g.pitch, alive: g.alive }));
   }
 
   board(): BoardRow[] {
