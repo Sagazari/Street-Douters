@@ -2,7 +2,7 @@
 import { GhostTracker, evaluate, mulberry32, type Live, type Room } from "../game/match";
 import type { Ghost } from "../game/render";
 import type { State } from "../game/engine";
-import { finishRoom, pushLive, watchLive, watchRoom } from "./rooms";
+import { armDisconnect, clearLive, finishRoom, pushLive, watchLive, watchRoom } from "./rooms";
 
 export type BoardRow = { id: string; name: string; z: number; alive: boolean; me: boolean };
 
@@ -23,7 +23,12 @@ export class MatchRunner {
   }
 
   async connect() {
-    this.offs.push(await watchLive(this.room.code, (id, l) => { this.live[id] = l; this.tracker.push(id, l, performance.now()); }));
+    this.offs.push(await watchLive(this.room.code, (id, l) => {
+      if ((l.round ?? 0) !== (this.room.round ?? 0)) return; // sobra da rodada anterior
+      this.live[id] = l; this.tracker.push(id, l, performance.now() / 1000);
+    }));
+    void clearLive(this.room.code, this.uid).catch(() => undefined);
+    void armDisconnect(this.room.code, this.uid).catch(() => undefined);
     this.offs.push(await watchRoom(this.room.code, (r) => {
       if (this.ended) return;
       if (!r || r.status === "finished") this.end(r?.winner ?? null);
@@ -44,14 +49,14 @@ export class MatchRunner {
   tick(s: State, name: string, car: string, now = performance.now()) {
     if (this.ended) return;
     const dead = s.over;
-    if (now - this.lastSend > 330 || (dead && !this.sentDead)) {
+    if (now - this.lastSend > 100 || (dead && !this.sentDead)) {
       this.lastSend = now;
       if (dead) this.sentDead = true;
       const c = s.car;
       const prev = this.live[this.uid];
       const l: Live = {
         x: c.x, y: c.y, z: c.z, yaw: c.yaw, pitch: c.pitch, vx: c.vx, vz: c.vz, alive: !dead, score: Math.floor(c.z / 2) + s.coins * 10 + Math.floor(s.driftPts),
-        car, name, t: Date.now(), diedAt: dead ? (prev?.diedAt ?? Date.now()) : null,
+        car, name, t: Date.now(), diedAt: dead ? (prev?.diedAt ?? Date.now()) : null, round: this.room.round ?? 0,
       };
       this.live[this.uid] = l;
       void pushLive(this.room.code, this.uid, l).catch(() => { /* rede instável: tenta no próximo envio */ });
@@ -65,7 +70,10 @@ export class MatchRunner {
   }
 
   ghosts(now = performance.now()): Ghost[] {
-    return this.tracker.frame(now, this.uid).map((g) => ({ name: g.name, carId: g.carId, x: g.x, y: g.y, z: g.z, yaw: g.yaw, pitch: g.pitch, alive: g.alive }));
+    return this.tracker.frame(now / 1000, this.uid).map((g) => {
+      const pl = this.room.players[g.id];
+      return { name: pl?.name ?? g.name, carId: pl?.car ?? g.carId, x: g.x, y: g.y, z: g.z, yaw: g.yaw, pitch: g.pitch, alive: g.alive, skin: pl?.skin ?? null, wheels: pl?.wheels ?? null, effect: pl?.effect ?? null };
+    });
   }
 
   board(): BoardRow[] {

@@ -4,6 +4,8 @@
 const env = import.meta.env;
 export const firebaseConfig = {
   apiKey: (env["VITE_FIREBASE_API_KEY"] as string | undefined) ?? "",
+  // Realtime Database (posições ao vivo dos jogadores, bem mais fluido). Ex.: https://SEU-PROJETO-default-rtdb.firebaseio.com
+  databaseURL: (env["VITE_FIREBASE_DATABASE_URL"] as string | undefined) ?? "",
   authDomain: (env["VITE_FIREBASE_AUTH_DOMAIN"] as string | undefined) ?? "",
   projectId: (env["VITE_FIREBASE_PROJECT_ID"] as string | undefined) ?? "",
   storageBucket: (env["VITE_FIREBASE_STORAGE_BUCKET"] as string | undefined) ?? "",
@@ -11,3 +13,4 @@ export const firebaseConfig = {
   appId: (env["VITE_FIREBASE_APP_ID"] as string | undefined) ?? "",
 };
 export const firebaseConfigured = () => Boolean(firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.appId);
+export const realtimeConfigured = () => Boolean(firebaseConfig.databaseURL);

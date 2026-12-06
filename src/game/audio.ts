@@ -44,13 +44,21 @@ export class GameAudio {
     for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
     this.noise = buf;
 
-    // motor: dente de serra + sub grave, filtrado
-    const filter = ctx.createBiquadFilter(); filter.type = "lowpass"; filter.frequency.value = 700; filter.Q.value = 2;
+    // motor 6 cilindros em linha (estilo RB26): trem de pulsos com harmônicos e ênfase na 3ª ordem
+    // (6 cilindros = 3 explosões por volta), dois osciladores levemente desafinados para o "rasgado"
+    const N = 28, re = new Float32Array(N + 1), im = new Float32Array(N + 1);
+    for (let n = 1; n <= N; n++) im[n] = (1 / Math.pow(n, 0.8)) * (n % 3 === 0 ? 1.6 : 1) * (n % 2 === 0 ? 0.8 : 1);
+    const wave = ctx.createPeriodicWave(re, im);
+    const filter = ctx.createBiquadFilter(); filter.type = "lowpass"; filter.frequency.value = 1800; filter.Q.value = 1.4;
+    const body = ctx.createBiquadFilter(); body.type = "peaking"; body.frequency.value = 760; body.gain.value = 7; body.Q.value = 1.1;
     const eg = ctx.createGain(); eg.gain.value = 0.0;
-    const saw = ctx.createOscillator(); saw.type = "sawtooth"; saw.frequency.value = 60;
-    const sub = ctx.createOscillator(); sub.type = "square"; sub.frequency.value = 30;
-    const subGain = ctx.createGain(); subGain.gain.value = 0.35;
-    saw.connect(filter); sub.connect(subGain); subGain.connect(filter); filter.connect(eg); eg.connect(master);
+    const saw = ctx.createOscillator(); saw.setPeriodicWave(wave); saw.frequency.value = 45;
+    const sub = ctx.createOscillator(); sub.setPeriodicWave(wave); sub.frequency.value = 45.2;
+    const subGain = ctx.createGain(); subGain.gain.value = 0.7;
+    // tremolo curto imita a irregularidade entre os cilindros
+    const lfo = ctx.createOscillator(); lfo.frequency.value = 23; const lfoGain = ctx.createGain(); lfoGain.gain.value = 0.05;
+    lfo.connect(lfoGain); lfoGain.connect(eg.gain); lfo.start();
+    saw.connect(filter); sub.connect(subGain); subGain.connect(filter); filter.connect(body); body.connect(eg); eg.connect(master);
     saw.start(); sub.start();
     this.saw = saw; this.sub = sub; this.engineFilter = filter; this.engineGain = eg;
 
@@ -102,13 +110,15 @@ export class GameAudio {
     if (g > this.gear) this.play("turbo");
     this.gear = g;
     const rpm = 0.3 + ((speed01 * 5) % 1) * 0.7;
-    const f = (airborne ? 1.25 : 1) * (48 + rpm * 85 + speed01 * 40);
+    // rpm real 900..8000; 3 explosões por volta -> frequência de disparo
+    const rpmReal = (airborne ? 1.3 : 1) * (1500 + rpm * 5200 + speed01 * 1500);
+    const f = (rpmReal / 60) * 3;
     this.saw.frequency.setTargetAtTime(f, t, 0.04);
-    this.sub.frequency.setTargetAtTime(f / 2, t, 0.04);
-    this.engineFilter.frequency.setTargetAtTime(500 + rpm * 1400, t, 0.05);
-    this.engineGain.gain.setTargetAtTime(0.1 + rpm * 0.05, t, 0.05);
-    this.whine.frequency.setTargetAtTime(1500 + speed01 * 2600 + rpm * 500, t, 0.05);
-    this.whineGain.gain.setTargetAtTime(0.012 + speed01 * 0.018, t, 0.08);
+    this.sub.frequency.setTargetAtTime(f * 1.004, t, 0.04);
+    this.engineFilter.frequency.setTargetAtTime(1100 + rpm * 2600, t, 0.05);
+    this.engineGain.gain.setTargetAtTime(0.085 + rpm * 0.05, t, 0.05);
+    this.whine.frequency.setTargetAtTime(2200 + speed01 * 3600 + rpm * 800, t, 0.05);
+    this.whineGain.gain.setTargetAtTime(0.008 + speed01 * speed01 * 0.03, t, 0.08);
     this.screechGain.gain.setTargetAtTime(drifting ? 0.16 : 0, t, 0.04);
   }
 
@@ -122,6 +132,8 @@ export class GameAudio {
       case "launch": this.whoosh(0.4, 500, 2600); this.play("turbo"); break;
       case "land": this.thump(); break;
       case "driftEnd": this.play("turbo"); break;
+      case "bump": this.thump(); this.whoosh(0.12, 2000, 600); break;
+      case "smash": this.thump(); this.pop(this.ctx ? this.ctx.currentTime : 0); this.whoosh(0.2, 3000, 500); break;
       case "driftStart": break;
     }
   }
@@ -138,35 +150,43 @@ export class GameAudio {
     else this.crash();
   }
 
-  /** O "stu-tu-tu-tu": rajadas rápidas de ar que vão espaçando, e um sopro final (blow-off). */
+  /** O "stu-tu-tu-tu" do turbo (compressor surge): estalos curtos e graves que vão espaçando, e o sopro final. */
   private turboFlutter() {
     const ctx = this.ctx, out = this.master, noise = this.noise;
     if (!ctx || !out || !noise) return;
-    const t0 = ctx.currentTime;
-    const pulses = 7;
-    let t = t0;
+    let t = ctx.currentTime;
+    const pulses = 9;
     for (let i = 0; i < pulses; i++) {
+      const k = i / pulses;
+      // chiado curto de ar
       const src = ctx.createBufferSource(); src.buffer = noise;
-      const bp = ctx.createBiquadFilter(); bp.type = "bandpass"; bp.Q.value = 4;
-      bp.frequency.setValueAtTime(2800, t); bp.frequency.exponentialRampToValueAtTime(1500, t + 0.05);
-      const g = ctx.createGain();
-      const peak = 0.55 * (1 - i / (pulses + 2));
-      g.gain.setValueAtTime(0.0001, t);
-      g.gain.exponentialRampToValueAtTime(peak, t + 0.008);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
-      src.connect(bp); bp.connect(g); g.connect(out);
-      src.start(t, Math.random(), 0.07);
-      t += 0.05 + i * 0.012;
+      const bp = ctx.createBiquadFilter(); bp.type = "bandpass"; bp.Q.value = 2.5;
+      bp.frequency.setValueAtTime(2600 - k * 900, t); bp.frequency.exponentialRampToValueAtTime(1200, t + 0.04);
+      const g = ctx.createGain(); const peak = 0.5 * (1 - k * 0.7);
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(peak, t + 0.006); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.04);
+      src.connect(bp); bp.connect(g); g.connect(out); src.start(t, Math.random(), 0.06);
+      // "tu": pancada tonal grave de cada pulso
+      const o = ctx.createOscillator(); o.type = "triangle"; o.frequency.setValueAtTime(190 - k * 60, t); o.frequency.exponentialRampToValueAtTime(90, t + 0.05);
+      const og = ctx.createGain(); og.gain.setValueAtTime(0.0001, t); og.gain.exponentialRampToValueAtTime(0.28 * (1 - k * 0.6), t + 0.006); og.gain.exponentialRampToValueAtTime(0.0001, t + 0.055);
+      o.connect(og); og.connect(out); o.start(t); o.stop(t + 0.07);
+      t += 0.055 + k * 0.06;
     }
-    // sopro final
+    // sopro final (blow-off) + estouros no escapamento
     const src = ctx.createBufferSource(); src.buffer = noise;
-    const hp = ctx.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 1800;
+    const hp = ctx.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 2200;
     const g = ctx.createGain();
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(0.28, t + 0.03);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.45);
-    src.connect(hp); hp.connect(g); g.connect(out);
-    src.start(t, Math.random(), 0.5);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.3, t + 0.03); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.5);
+    src.connect(hp); hp.connect(g); g.connect(out); src.start(t, Math.random(), 0.55);
+    for (let i = 0; i < 4; i++) this.pop(ctx.currentTime + 0.15 + Math.random() * 0.8);
+  }
+
+  private pop(at: number) {
+    const ctx = this.ctx, out = this.master, noise = this.noise;
+    if (!ctx || !out || !noise) return;
+    const src = ctx.createBufferSource(); src.buffer = noise;
+    const lp = ctx.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 1400;
+    const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, at); g.gain.exponentialRampToValueAtTime(0.35, at + 0.004); g.gain.exponentialRampToValueAtTime(0.0001, at + 0.05);
+    src.connect(lp); lp.connect(g); g.connect(out); src.start(at, Math.random(), 0.06);
   }
 
   private ping() {

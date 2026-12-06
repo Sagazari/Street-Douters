@@ -1,6 +1,7 @@
 
-import { CAR_L, CAR_W, RAMP_H, RAMP_LEN, ROAD_HALF, TRUCK_LEN, type Obj, type State } from './engine';
+import { initial, CAR_L, CAR_W, RAMP_H, RAMP_LEN, ROAD_HALF, TRUCK_LEN, type Obj, type State } from './engine';
 import { carById, type CarSpec } from './cars';
+import { effectById, skinById, wheelsById, type Look } from './cosmetics';
 import type { Scenery } from './match';
 
 export const paletteNames = ['sky', 'skyLow', 'cloud', 'mountain', 'road', 'roadAlt', 'marking', 'curb', 'pavement', 'building', 'buildingLight', 'window', 'steel', 'steelLight', 'rubber', 'car', 'carLight', 'carDark', 'glass', 'lamp', 'tail', 'coin', 'coinEdge', 'orange', 'wood', 'woodLight', 'shadow'] as const;
@@ -53,8 +54,23 @@ function block(c: CanvasRenderingContext2D, cam: Camera, x: number, z: number, w
     {points:[d,a,A,D],color},{points:[e,d,D,E],color:dark},{points:[A,B,E,D],color:light},
   ]);
 }
-function drawCar(c: CanvasRenderingContext2D, cam: Camera, s: State, p: Palette, spec: CarSpec, menu: boolean) {
-  const car = s.car, yaw = menu ? -0.28 : car.yaw;
+/** Aplica pele e rodas por cima do carro base. */
+function applyLook(base: CarSpec, look: Look, time: number): CarSpec {
+  const out: CarSpec = { ...base };
+  const sk = skinById(look.skin), wh = wheelsById(look.wheels);
+  if (sk) {
+    out.body = sk.body; out.light = sk.light; out.dark = sk.dark;
+    if (sk.accent) out.accent = sk.accent; else delete out.accent;
+    if (sk.stripe) out.stripe = sk.stripe; else delete out.stripe;
+  }
+  if (wh) out.rim = wh.hub === 'rainbow' ? `hsl(${Math.floor(time * 140) % 360},90%,62%)` : wh.rim;
+  return out;
+}
+const withAlpha = (hex: string, a: number) => hex.length === 7 ? hex + Math.round(a * 255).toString(16).padStart(2, '0') : hex;
+
+function drawCar(c: CanvasRenderingContext2D, cam: Camera, s: State, p: Palette, baseSpec: CarSpec, menu: boolean, look: Look) {
+  const spec = applyLook(baseSpec, look, s.time), fxe = effectById(look.effect);
+  const car = s.car, yaw = menu ? (car.yaw || -0.28) : car.yaw;
   const y = car.y, pitch = menu ? 0 : car.pitch, susp = menu ? 0 : car.susp;
   const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
   // local car space (x right, h up, z nose) -> world, with pitch around the middle of the car and body suspension
@@ -90,6 +106,13 @@ function drawCar(c: CanvasRenderingContext2D, cam: Camera, s: State, p: Palette,
   const sc = [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const;
   polygon(c, cam, sc.map(([a, b]): V => [car.x + a * 1.2 * sh * cy + b * 2.2 * sh * sy, groundY + 0.01, car.z - a * 1.2 * sh * sy + b * 2.2 * sh * cy]), p.shadow);
 
+  // ---- efeito: neon embaixo do carro
+  if (fxe?.fx === 'neon') {
+    const pulse = 0.75 + Math.sin(s.time * 6) * 0.15;
+    for (const [grow, alpha] of [[1.9, 0.12], [1.5, 0.2], [1.2, 0.34]] as const) {
+      polygon(c, cam, [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]): V => [car.x + (a as number) * hw * grow * cy + (b as number) * hl * grow * 1.05 * sy, groundY + 0.02, car.z - (a as number) * hw * grow * sy + (b as number) * hl * grow * 1.05 * cy]), withAlpha(fxe.color, alpha * pulse + 0.05));
+    }
+  }
   // ---- wheels (real cylinders: round sidewall, treaded rim, spinning spokes)
   const wheel = (sx: number, z: number, front: boolean) => {
     const r = 0.37 * (0.96 + spec.wide * 0.04), wdt = 0.27;
@@ -146,7 +169,7 @@ function drawCar(c: CanvasRenderingContext2D, cam: Camera, s: State, p: Palette,
   poly([[flank, 0.7, -0.1], [flank, 0.72, -0.1], [flank, 0.72, 0.1], [flank, 0.7, 0.1]], '#d9dde3');
   if (spec.stripe) poly([[flank, 0.5, -hl * 0.9], [flank, 0.56, -hl * 0.9], [flank, 0.56, hl * 0.9], [flank, 0.5, hl * 0.9]], spec.stripe);
   // side skirts + aggressive lower lip
-  for (const sign of [-1, 1]) solid(sign * (hw - 0.02), 0.27, 0, 0.1, 0.12, hl * 1.55, DARK, BODY, DARK);
+  for (const sign of [-1, 1]) solid(sign * (hw - 0.02), 0.27, 0, 0.1, 0.12, hl * 1.55, fxe?.fx === 'neon' ? fxe.color : DARK, BODY, DARK);
 
   // ---- cabin
   const rw = hw * 0.86, rr = hw * 0.72;
@@ -219,6 +242,15 @@ function drawCar(c: CanvasRenderingContext2D, cam: Camera, s: State, p: Palette,
     const ex = project(cam, at(x, 0.27, rz - 0.04));
     if (ex) { const rad = Math.max(1.3, cam.f / ex.d * 0.07); c.fillStyle = '#d4d8de'; c.beginPath(); c.arc(ex.x, ex.y, rad, 0, Math.PI * 2); c.fill(); c.fillStyle = '#0b0b0d'; c.beginPath(); c.arc(ex.x, ex.y, rad * 0.62, 0, Math.PI * 2); c.fill(); }
   }
+  // chamas no escapamento
+  if (fxe?.fx === 'flames') {
+    const flick = 0.55 + 0.45 * Math.abs(Math.sin(s.time * 41)) + 0.25 * Math.abs(Math.sin(s.time * 67));
+    const len = flick * (s.drifting ? 1.9 : 1.1) * (car.air ? 1.4 : 1);
+    for (const x of spec.id === 'nsx' || spec.id === 'rx7' ? [-0.45, 0.45] : [-0.62, -0.44]) {
+      poly([[x - 0.1, 0.27, rz - 0.04], [x + 0.1, 0.27, rz - 0.04], [x + 0.02, 0.3, rz - 0.04 - len], [x - 0.02, 0.24, rz - 0.04 - len * 0.9]], withAlpha(fxe.color, 0.9));
+      poly([[x - 0.05, 0.27, rz - 0.05], [x + 0.05, 0.27, rz - 0.05], [x, 0.27, rz - 0.05 - len * 0.55]], fxe.color2 ?? '#ffe14a');
+    }
+  }
   // nose lamps
   for (const sign of [-1, 1]) poly([[sign * hw * 0.42, 0.5, hl + 0.01], [sign * hw * 0.88, 0.5, hl + 0.01], [sign * hw * 0.88, 0.62, hl + 0.01], [sign * hw * 0.42, 0.62, hl + 0.01]], p.lamp);
   wheel(nearSide, -hl * 0.64, false); wheel(nearSide, hl * 0.64, true);
@@ -281,9 +313,11 @@ function obstacle(c: CanvasRenderingContext2D,cam:Camera,o:Obj,p:Palette,time:nu
     for(let i=0;i<5;i++)polygon(c,cam,[[o.x-1.4+i*0.56,0.45,o.z-0.13],[o.x-1.16+i*0.56,0.45,o.z-0.13],[o.x-0.88+i*0.56,1.1,o.z-0.13],[o.x-1.12+i*0.56,1.1,o.z-0.13]],p.lamp);
   }
 }
-export function draw(c:CanvasRenderingContext2D,s:State,w:number,h:number,p:Palette,menu=false,carId='skyline',lift=0,ghosts:Ghost[]=[]) {
-  const spec=carById(carId);
+export function draw(c:CanvasRenderingContext2D,s:State,w:number,h:number,p:Palette,menu=false,lookIn:Look|string='skyline',lift=0,ghosts:Ghost[]=[]) {
+  const look:Look=typeof lookIn==='string'?{car:lookIn,skin:null,wheels:null,effect:null}:lookIn;
+  const spec=carById(look.car);
   const cam:Camera={x:s.car.x*0.55,y:(menu?(w>h?2.6:3.2):3.8)+s.car.y*0.3,z:s.car.z-(menu?7.8:9.5),f:Math.min(h*0.94,w*1.1),horizon:h*((menu&&w>h?0.28:w>h?0.35:0.38)-lift),w,h};
+  if(s.shake>0){cam.x+=Math.sin(s.time*71)*s.shake*0.35;cam.y+=Math.cos(s.time*89)*s.shake*0.2;}
   const sky=c.createLinearGradient(0,0,0,cam.horizon+100);sky.addColorStop(0,p.sky);sky.addColorStop(1,p.skyLow);c.fillStyle=sky;c.fillRect(0,0,w,h);
   c.fillStyle=p.cloud;c.globalAlpha=0.5;
   for(let i=0;i<5;i++){c.beginPath();c.ellipse(w*(0.1+i*0.23),h*(0.16+(i%2)*0.07),w*0.08,h*0.017,0,0,Math.PI*2);c.fill();}c.globalAlpha=1;
@@ -320,20 +354,45 @@ export function draw(c:CanvasRenderingContext2D,s:State,w:number,h:number,p:Pale
     const demo:Obj[]=[{kind:'van',x:-5,z:48,hit:false},{kind:'crate',x:5,z:28,hit:false},{kind:'cone',x:5,z:48,hit:false},{kind:'coin',x:0,z:38,hit:false},{kind:'coin',x:0,z:52,hit:false}];
     demo.forEach(o=>items.push({z:o.z,draw:()=>obstacle(c,cam,o,p,s.time)}));
   }else s.objs.filter(o=>!o.hit&&o.z+(o.kind==='truck'?TRUCK_LEN/2+1:3)>cam.z+1).forEach(o=>items.push({z:o.z,draw:()=>obstacle(c,cam,o,p,s.time)}));
+  // marcas de pneu (seguem o caminho real das rodas de trás)
+  const fxl=effectById(look.effect);
+  const markColor=fxl?.fx==='trail'?withAlpha(fxl.color,0.85):'rgba(12,12,14,0.5)';
+  for(const m of s.marks){
+    if(m.bz<cam.z+0.6||m.bz>cam.z+140)continue;
+    const dx=m.bx-m.ax,dz=m.bz-m.az,len=Math.hypot(dx,dz)||1,nx=dz/len*0.1,nz=-dx/len*0.1;
+    polygon(c,cam,[[m.ax-nx,0.035,m.az-nz],[m.ax+nx,0.035,m.az+nz],[m.bx+nx,0.035,m.bz+nz],[m.bx-nx,0.035,m.bz-nz]],markColor);
+  }
+  const smokeColor=fxl?.fx==='smoke'?fxl.color:'#e6e6ea';
+  for(const q of s.smoke){
+    items.push({z:q.z,draw:()=>{
+      const pr=project(cam,[q.x,q.y,q.z]);if(!pr)return;
+      const k=1-q.age/q.life,r=Math.max(1,q.size*cam.f/pr.d*0.5);
+      c.save();
+      if(fxl?.fx==='sparks'&&q.age<0.35){c.fillStyle=withAlpha(q.age<0.15?fxl.color:(fxl.color2??fxl.color),0.95);c.fillRect(pr.x-r*0.06,pr.y-r*0.06,Math.max(1.5,r*0.14),Math.max(1.5,r*0.14));}
+      else{c.globalAlpha=Math.max(0,k*0.42);c.fillStyle=smokeColor;c.beginPath();c.arc(pr.x,pr.y,r,0,Math.PI*2);c.fill();}
+      c.restore();
+    }});
+  }
+  for(const d of s.debris){
+    items.push({z:d.z,draw:()=>{
+      if(d.kind==='cone')block(c,cam,d.x,d.z,0.5,0.5,d.y,0.6,p.orange,p.orange,p.orange,d.rot);
+      else block(c,cam,d.x,d.z,1.0,0.16,d.y,0.14,p.wood,p.woodLight,p.wood,d.rot);
+    }});
+  }
   ghosts.forEach(g=>items.push({z:g.z,draw:()=>ghostItem(c,cam,s,p,g)}));
-  items.push({z:s.car.z,draw:()=>drawCar(c,cam,s,p,spec,menu)});items.sort((a,b)=>b.z-a.z);items.forEach(item=>item.draw());
+  items.push({z:s.car.z,draw:()=>drawCar(c,cam,s,p,spec,menu,look)});items.sort((a,b)=>b.z-a.z);items.forEach(item=>item.draw());
   if(!menu&&s.driftCombo>0) {
     c.globalAlpha=Math.min(0.4,s.driftCombo*0.04);for(const x of [-0.8,0.8])polygon(c,cam,[[s.car.x+x-0.09,0.04,s.car.z-5],[s.car.x+x+0.09,0.04,s.car.z-5],[s.car.x+x+0.09,0.04,s.car.z-1.7],[s.car.x+x-0.09,0.04,s.car.z-1.7]],p.rubber);c.globalAlpha=1;
   }
 }
 
 /** Outros jogadores numa partida online. */
-export type Ghost = { name: string; carId: string; x: number; y: number; z: number; yaw: number; pitch: number; alive: boolean };
+export type Ghost = { name: string; carId: string; x: number; y: number; z: number; yaw: number; pitch: number; alive: boolean; skin?: string | null; wheels?: string | null; effect?: string | null };
 export function ghostItem(c: CanvasRenderingContext2D, cam: Camera, s: State, p: Palette, g: Ghost) {
   const fake = { ...s, car: { ...s.car, x: g.x, y: g.y, z: g.z, yaw: g.yaw, pitch: g.pitch, steer: 0, susp: 0, ramp: null, air: g.y > 0.05 } } as State;
   c.save();
   if (!g.alive) c.globalAlpha = 0.35;
-  drawCar(c, cam, fake, p, carById(g.carId), false);
+  drawCar(c, cam, fake, p, carById(g.carId), false, { car: g.carId, skin: g.skin ?? null, wheels: g.wheels ?? null, effect: g.effect ?? null });
   c.restore();
   const q = project(cam, [g.x, g.y + 2.1, g.z]);
   if (q && q.d < 90) {
@@ -351,4 +410,57 @@ const SCENERY: Record<Exclude<Scenery, 'day'>, Partial<Palette>> = {
 };
 export function sceneryPalette(base: Palette, id: Scenery): Palette {
   return id === 'day' ? base : { ...base, ...SCENERY[id] };
+}
+
+export type ShowCar = { look: Look; empty?: boolean };
+/** Vitrine: carros lado a lado, cada um centralizado na sua coluna (lobby estilo squad, perfil, garagem). */
+export function drawShowcase(c: CanvasRenderingContext2D, w: number, h: number, p: Palette, t: number, cars: ShowCar[], cols = cars.length) {
+  const bg = c.createLinearGradient(0, 0, 0, h);
+  bg.addColorStop(0, '#0b0f1e'); bg.addColorStop(0.55, '#1a2140'); bg.addColorStop(1, '#0a0c14');
+  c.fillStyle = bg; c.fillRect(0, 0, w, h);
+  // luzes de fundo
+  for (let i = 0; i < 6; i++) {
+    const g = c.createRadialGradient(w * (0.1 + i * 0.16), h * 0.25, 0, w * (0.1 + i * 0.16), h * 0.25, h * 0.35);
+    g.addColorStop(0, i % 2 ? 'rgba(255,200,60,0.18)' : 'rgba(80,160,255,0.16)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+    c.fillStyle = g; c.fillRect(0, 0, w, h);
+  }
+  const camZ = -12, camY = 2.2, horizon = h * 0.36;
+  const f = Math.min((w / cols * 0.66 / 3.2) * -camZ, h * 2.2);
+  const cam: Camera = { x: 0, y: camY, z: camZ, f, horizon, w, h };
+  // piso brilhante
+  const floor = c.createLinearGradient(0, horizon, 0, h);
+  floor.addColorStop(0, '#171c33'); floor.addColorStop(1, '#0b0d18');
+  c.fillStyle = floor; c.fillRect(0, horizon, w, h - horizon);
+  for (let i = -8; i <= 8; i++) polygon(c, cam, [[i * 3 - 0.02, 0, camZ + 1], [i * 3 + 0.02, 0, camZ + 1], [i * 3 + 0.02, 0, 60], [i * 3 - 0.02, 0, 60]], 'rgba(120,150,255,0.14)');
+  const st = initial();
+  st.time = t;
+  const d = 0 - camZ;
+  cars.forEach((sc, i) => {
+    const x = ((i + 0.5) / cols - 0.5) * w * d / f;
+    const spot = project(cam, [x, 0, 0]);
+    if (spot) {
+      const rx = w / cols * 0.42, g = c.createRadialGradient(spot.x, spot.y, 0, spot.x, spot.y, rx);
+      g.addColorStop(0, sc.empty ? 'rgba(255,255,255,0.12)' : 'rgba(255,230,160,0.38)'); g.addColorStop(1, 'rgba(255,230,160,0)');
+      c.save(); c.translate(0, 0); c.fillStyle = g; c.beginPath(); c.ellipse(spot.x, spot.y, rx, rx * 0.3, 0, 0, Math.PI * 2); c.fill(); c.restore();
+    }
+    if (sc.empty) return;
+    const sim = initial(); sim.time = t;
+    sim.car.x = x; sim.car.z = 0; sim.car.yaw = -0.5 + Math.sin(t * 0.7 + i) * 0.09; sim.car.vz = 12;
+    sim.drifting = sc.look.effect !== null && Math.sin(t * 1.3 + i) > 0.2;
+    drawCar(c, cam, sim, p, carById(sc.look.car), true, sc.look);
+    // partículas do efeito equipado (fumaça/faíscas/rastro) animadas só para a vitrine
+    const fx = effectById(sc.look.effect);
+    if (fx && (fx.fx === 'smoke' || fx.fx === 'sparks' || fx.fx === 'trail')) {
+      for (let k = 0; k < 10; k++) {
+        const age = ((t * 0.9 + k / 10) % 1);
+        const pr = project(cam, [x - 0.9 + Math.sin(k * 3.1) * 0.5 - age * 0.5, 0.25 + age * (fx.fx === 'sparks' ? 0.4 : 1.1), -1.7 - age * (fx.fx === 'trail' ? 3.5 : 1.2)]);
+        if (!pr) continue;
+        const r = Math.max(2, (0.25 + age * 0.9) * cam.f / pr.d * 0.5);
+        c.globalAlpha = (1 - age) * (fx.fx === 'sparks' ? 1 : 0.5);
+        c.fillStyle = fx.fx === 'trail' ? (k % 2 ? fx.color : (fx.color2 ?? fx.color)) : fx.fx === 'sparks' ? (k % 2 ? fx.color : (fx.color2 ?? fx.color)) : fx.color;
+        if (fx.fx === 'sparks') c.fillRect(pr.x, pr.y, r * 0.35, r * 0.35); else { c.beginPath(); c.arc(pr.x, pr.y, r, 0, Math.PI * 2); c.fill(); }
+        c.globalAlpha = 1;
+      }
+    }
+  });
 }

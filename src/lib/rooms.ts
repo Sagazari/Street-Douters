@@ -1,21 +1,23 @@
-// Salas, partida rápida e ranqueada 1v1 em cima do Firestore.
-import { services } from "./firebase";
+// Salas, partida rápida e ranqueada (por classe) em cima do Firestore. Posições ao vivo usam o
+// Realtime Database quando configurado (mais fluido); senão, o Firestore.
+import { realtime, services } from "./firebase";
 import { MAX_PLAYERS, RANKED_SETTINGS, newCode, normalizeCode, type Live, type Room, type RoomPlayer, type RoomSettings } from "../game/match";
+import { matchGroup } from "../game/progress";
 
 const fail = (m: string): never => { throw new Error(m); };
 const asRoom = (d: unknown): Room => d as Room;
 
 /** Cria uma sala BP-xxxxxx e entra nela como dono. */
-export async function createRoom(uid: string, me: RoomPlayer, settings: RoomSettings): Promise<string> {
+export async function createRoom(uid: string, me: RoomPlayer, settings: RoomSettings, ranked = false): Promise<string> {
   const { m, db } = await services();
   const { doc, runTransaction } = m.fs;
   for (let i = 0; i < 6; i++) {
-    const code = newCode("BP");
+    const code = newCode(ranked ? "RK" : "BP");
     let ok = false;
     await runTransaction(db, async (tx) => {
       const ref = doc(db, "rooms", code);
       if ((await tx.get(ref)).exists()) return;
-      const room: Room = { code, hostUid: uid, status: "lobby", ranked: false, seed: 0, settings, players: { [uid]: me }, winner: null, startedAt: null };
+      const room: Room = { code, hostUid: uid, status: "lobby", ranked, seed: 0, settings, players: { [uid]: me }, winner: null, startedAt: null, round: 0 };
       tx.set(ref, room);
       ok = true;
     });
@@ -34,9 +36,9 @@ export async function joinRoom(uid: string, me: RoomPlayer, input: string): Prom
     const snap = await tx.get(ref);
     if (!snap.exists()) return fail("Sala não encontrada.");
     const room = asRoom(snap.data());
-    if (room.players[uid]) return;
-    if (room.status !== "lobby") return fail("Essa partida já começou.");
-    if (Object.keys(room.players).length >= MAX_PLAYERS) return fail("Sala cheia (máximo de 4).");
+    if (room.players[uid]) { tx.update(ref, { [`players.${uid}`]: me }); return; }
+    if (room.status === "playing") return fail("Essa partida já começou. Espere ela terminar.");
+    if (Object.keys(room.players).length >= (room.ranked ? 2 : MAX_PLAYERS)) return fail("Sala cheia.");
     tx.update(ref, { [`players.${uid}`]: me });
   });
   return code;
@@ -64,12 +66,20 @@ export async function updateSettings(code: string, settings: RoomSettings): Prom
   await m.fs.updateDoc(m.fs.doc(db, "rooms", code), { settings });
 }
 
-/** O dono inicia: define a semente (mesmos obstáculos para todos) e o horário de largada. */
+/** O dono inicia (ou começa outra rodada na mesma sala): nova semente e novo número de rodada. */
 export async function startMatch(code: string): Promise<void> {
   const { m, db } = await services();
-  await m.fs.updateDoc(m.fs.doc(db, "rooms", code), { status: "playing", seed: Math.floor(Math.random() * 2 ** 31), startedAt: Date.now(), winner: null });
+  const { doc, runTransaction } = m.fs;
+  await runTransaction(db, async (tx) => {
+    const ref = doc(db, "rooms", code);
+    const snap = await tx.get(ref);
+    if (!snap.exists()) return;
+    const room = asRoom(snap.data());
+    tx.update(ref, { status: "playing", seed: Math.floor(Math.random() * 2 ** 31), startedAt: Date.now(), winner: null, round: (room.round ?? 0) + 1 });
+  });
 }
 
+/** A partida acabou: a sala NÃO fecha, todos voltam para o lobby. */
 export async function finishRoom(code: string, winner: string | null): Promise<void> {
   const { m, db } = await services();
   const { doc, runTransaction } = m.fs;
@@ -86,13 +96,33 @@ export async function watchRoom(code: string, cb: (room: Room | null) => void): 
   return m.fs.onSnapshot(m.fs.doc(db, "rooms", code), (snap) => cb(snap.exists() ? asRoom(snap.data()) : null));
 }
 
-/** Posição ao vivo (chamar umas 3x por segundo). */
+// ---------------- posições ao vivo (RTDB se houver, senão Firestore) ----------------
 export async function pushLive(code: string, uid: string, live: Live): Promise<void> {
+  const r = await realtime();
+  if (r) { await r.rt.set(r.rt.ref(r.rdb, `live/${code}/${uid}`), live); return; }
   const { m, db } = await services();
   await m.fs.setDoc(m.fs.doc(db, "rooms", code, "live", uid), live);
 }
-
+/** Se a conexão cair, o servidor marca o jogador como fora da partida sozinho. */
+export async function armDisconnect(code: string, uid: string): Promise<void> {
+  const r = await realtime();
+  if (!r) return;
+  await r.rt.onDisconnect(r.rt.ref(r.rdb, `live/${code}/${uid}`)).update({ alive: false, diedAt: Date.now() });
+}
+export async function clearLive(code: string, uid: string): Promise<void> {
+  const r = await realtime();
+  if (r) { await r.rt.remove(r.rt.ref(r.rdb, `live/${code}/${uid}`)); return; }
+  const { m, db } = await services();
+  await m.fs.deleteDoc(m.fs.doc(db, "rooms", code, "live", uid));
+}
 export async function watchLive(code: string, cb: (id: string, live: Live) => void): Promise<() => void> {
+  const r = await realtime();
+  if (r) {
+    const base = r.rt.ref(r.rdb, `live/${code}`);
+    const h = (snap: import("firebase/database").DataSnapshot) => { if (snap.key) cb(snap.key, snap.val() as Live); };
+    const a = r.rt.onChildAdded(base, h), b = r.rt.onChildChanged(base, h);
+    return () => { a(); b(); };
+  }
   const { m, db } = await services();
   return m.fs.onSnapshot(m.fs.collection(db, "rooms", code, "live"), (snap) => {
     snap.docChanges().forEach((c) => { if (c.type !== "removed") cb(c.doc.id, c.doc.data() as Live); });
@@ -112,47 +142,42 @@ export async function quickJoin(uid: string, me: RoomPlayer): Promise<string> {
   return createRoom(uid, me, { ...RANKED_SETTINGS, isPublic: true });
 }
 
-// ---------------- Ranqueada 1v1 ----------------
-type QueueDoc = { uid: string; name: string; car: string; rating: number; t: number; room: string | null };
+// ---------------- Ranqueada 1v1 por classe ----------------
+// Ninguém escreve no documento de outro jogador: o jogador com UID maior cria a sala RK-xxxxxx
+// e anota o código na própria fila; o outro lê e entra normalmente.
+type QueueDoc = { uid: string; name: string; car: string; xp: number; skin: string | null; wheels: string | null; effect: string | null; group: number; t: number; room: string | null };
+const asPlayer = (q: QueueDoc): RoomPlayer => ({ name: q.name, car: q.car, xp: q.xp, skin: q.skin, wheels: q.wheels, effect: q.effect });
 
 export async function enterQueue(uid: string, me: RoomPlayer): Promise<void> {
   const { m, db } = await services();
-  const q: QueueDoc = { uid, name: me.name, car: me.car, rating: me.rating, t: Date.now(), room: null };
+  const q: QueueDoc = { uid, ...me, group: matchGroup(me.xp), t: Date.now(), room: null };
   await m.fs.setDoc(m.fs.doc(db, "queue", uid), q);
 }
 export async function leaveQueue(uid: string): Promise<void> {
   const { m, db } = await services();
   await m.fs.deleteDoc(m.fs.doc(db, "queue", uid));
 }
-/** Avisa quando alguém te encontrou (a sala RK-xxxxxx aparece no seu documento da fila). */
-export async function watchQueue(uid: string, cb: (room: string | null) => void): Promise<() => void> {
+/** Chamar a cada ~3 s enquanto procura. Devolve o código da sala quando achar alguém. */
+export async function tryMatch(uid: string, me: RoomPlayer): Promise<string | null> {
   const { m, db } = await services();
-  return m.fs.onSnapshot(m.fs.doc(db, "queue", uid), (snap) => cb(snap.exists() ? ((snap.data() as QueueDoc).room ?? null) : null));
-}
-
-/** Procura um adversário de rating parecido e cria a sala (só uma das pontas consegue; a outra vê o resultado). */
-export async function tryMatch(uid: string, rating: number): Promise<void> {
-  const { m, db } = await services();
-  const { collection, query, where, limit, getDocs, doc, runTransaction } = m.fs;
-  const snap = await getDocs(query(collection(db, "queue"), where("room", "==", null), limit(15)));
+  const { collection, query, where, limit, getDocs, doc, updateDoc } = m.fs;
+  const group = matchGroup(me.xp);
   const now = Date.now();
-  const others = snap.docs.map((d) => d.data() as QueueDoc).filter((q) => q.uid !== uid && now - q.t < 90000)
-    .sort((a, b) => Math.abs(a.rating - rating) - Math.abs(b.rating - rating));
-  const other = others[0];
-  if (!other) return;
-  await runTransaction(db, async (tx) => {
-    const mine = doc(db, "queue", uid), theirs = doc(db, "queue", other.uid);
-    const [a, b] = [await tx.get(mine), await tx.get(theirs)];
-    if (!a.exists() || !b.exists()) return;
-    const qa = a.data() as QueueDoc, qb = b.data() as QueueDoc;
-    if (qa.room || qb.room) return;
-    const code = newCode("RK");
-    const room: Room = {
-      code, hostUid: uid, status: "lobby", ranked: true, seed: 0, settings: RANKED_SETTINGS, winner: null, startedAt: null,
-      players: { [uid]: { name: qa.name, car: qa.car, rating: qa.rating }, [other.uid]: { name: qb.name, car: qb.car, rating: qb.rating } },
-    };
-    tx.set(doc(db, "rooms", code), room);
-    tx.update(mine, { room: code });
-    tx.update(theirs, { room: code });
-  });
+  await updateDoc(doc(db, "queue", uid), { t: now }).catch(() => undefined); // "estou aqui"
+  const snap = await getDocs(query(collection(db, "queue"), where("group", "==", group), limit(20)));
+  const others = snap.docs.map((d) => d.data() as QueueDoc).filter((q) => q.uid !== uid && now - q.t < 25000);
+  // 1) alguém já abriu uma sala para mim?
+  for (const o of others) {
+    if (!o.room) continue;
+    try { return await joinRoom(uid, me, o.room); } catch { /* sala cheia ou fechada */ }
+  }
+  // 2) eu sou quem cria a sala (UID maior), se há um adversário esperando
+  const rival = others.find((o) => !o.room && o.uid < uid);
+  if (rival) {
+    const code = await createRoom(uid, me, RANKED_SETTINGS, true);
+    await updateDoc(doc(db, "queue", uid), { room: code });
+    return code;
+  }
+  return null;
 }
+export { asPlayer };

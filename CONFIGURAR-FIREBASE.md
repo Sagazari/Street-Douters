@@ -1,19 +1,15 @@
-# Configurar login Google e contas (Firebase)
+# Configurar Firebase (login Google, contas, salas e ranqueada)
 
-1. Acesse https://console.firebase.google.com e crie um projeto.
-2. **Authentication > Método de login > Google > Ativar.**
-3. **Authentication > Configurações > Domínios autorizados:** adicione o domínio onde o jogo está hospedado.
-4. **Firestore Database > Criar banco de dados** (modo produção).
-5. **Firestore > Regras:** apague tudo, cole o conteúdo do arquivo `firestore.rules` deste projeto e clique em **Publicar**.
-6. **Configurações do projeto > Seus apps > Web (</>)**: registre o app e copie o bloco `firebaseConfig`.
-7. Cole os valores em `src/lib/firebase-config.ts` (ou use as variáveis `VITE_FIREBASE_*`).
-8. Rode `bun install` (ou `npm install`) para instalar o pacote `firebase` e publique de novo.
+1. https://console.firebase.google.com > crie um projeto.
+2. **Authentication > Método de login > Google > Ativar.** Em Configurações > Domínios autorizados, adicione o endereço do jogo (ex.: `meujogo.onrender.com`).
+3. **Firestore Database > Criar banco de dados** (modo produção). Aba **Regras**: apague tudo, cole o `firestore.rules` e **Publicar**.
+4. **Realtime Database > Criar banco de dados** (recomendado: deixa os outros jogadores bem mais fluidos, sem lag). Aba **Regras**: cole o `database.rules.json` e **Publicar**. Copie o endereço do banco (termina em `firebaseio.com`).
+5. **Configurações do projeto > Seus apps > Web (</>)**: copie o `firebaseConfig`.
+6. Cole em `src/lib/firebase-config.ts` (apiKey, authDomain, projectId, appId...) e coloque o endereço do Realtime Database em `databaseURL`. Ou use variáveis `VITE_FIREBASE_*` e `VITE_FIREBASE_DATABASE_URL` no Render.
+7. `bun install` (ou `npm install`) para instalar o pacote `firebase`.
 
-Sons opcionais: veja `public/sounds/LEIA-ME.txt`.
+Sem o Realtime Database o jogo usa o Firestore para as posições ao vivo (funciona, mas gasta bem mais a cota grátis e fica menos fluido).
 
-Observação: moedas e carros são guardados pelo próprio app. Para impedir trapaça de verdade seria preciso um servidor (Cloud Functions).
+Sons opcionais: veja `public/sounds/LEIA-ME.txt` (troque pelo áudio real do turbo/motor se tiver um que possa usar).
 
-## Online (salas, encontrar players e ranqueada)
-- Republique o `firestore.rules` (ele ganhou regras para `rooms` e `queue`).
-- Posições ao vivo usam o Firestore (3 envios por segundo por jogador). No plano grátis (20 mil escritas/dia) isso dá algumas partidas por dia; para muitos jogadores o ideal é migrar essa parte para o Realtime Database.
-- Todos precisam estar logados com nome de usuário escolhido.
+Observação: moedas, XP e itens são gravados pelo app, com limites por salvamento nas regras. Anti-trapaça de verdade exigiria um servidor (Cloud Functions).

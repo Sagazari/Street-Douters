@@ -12,7 +12,21 @@ const run = (drift: boolean) => {
 
 describe("car physics", () => {
   it("drifting slides sideways much more than normal steering", () => {
-    expect(Math.abs(slipOf(run(true).car))).toBeGreaterThan(Math.abs(slipOf(run(false).car)) * 2);
+    const maxSlip = (drift: boolean) => {
+      const c = initial(); c.nextRow = 1e9; let m = 0;
+      for (let i = 0; i < 45; i++) { step(c, 1 / 60, { steer: 1, drift }); m = Math.max(m, Math.abs(slipOf(c.car))); }
+      return m;
+    };
+    expect(maxSlip(true)).toBeGreaterThan(maxSlip(false) * 1.8);
+  });
+  it("a drift leaves tire marks from the rear wheels and smoke; driving straight leaves none", () => {
+    const d = run(true);
+    expect(d.marks.length).toBeGreaterThan(10);
+    const w = d.car; // marcas ficam atrás do carro, nas rodas traseiras
+    expect(d.marks.every((m) => m.az < w.z + 1)).toBe(true);
+    const straight = initial(); straight.nextRow = 1e9;
+    for (let i = 0; i < 60; i++) step(straight, 1 / 60, { steer: 0, drift: true });
+    expect(straight.marks.length).toBe(0);
   });
   it("drifting earns drift points, normal steering does not", () => {
     expect(run(true).driftPts).toBeGreaterThan(0);
@@ -98,10 +112,37 @@ describe('Street Detours controls and jumps', () => {
       expect(s.coins).toBe(1);expect(s.over).toBe(mode);
     }
   });
-  it.each(['van','cone','crate'] as const)('%s collision ends the run',kind=>{
-    const s=initial();s.nextRow=1e9;s.objs=[{kind,x:0,z:6,hit:false}];
-    for(let i=0;i<30;i++)step(s,1/60,{steer:0,drift:false});
+  it('a van head-on ends the run', () => {
+    const s=initial();s.nextRow=1e9;s.objs=[{kind:'van',x:0,z:8,hit:false}];
+    for(let i=0;i<60;i++)step(s,1/60,{steer:0,drift:false});
     expect(s.over).toBe(true);
+  });
+  it('cones and crates are knocked away: debris flies, the car slows down but keeps going', () => {
+    for (const kind of ['cone','crate'] as const) {
+      const s=initial();s.nextRow=1e9;s.objs=[{kind,x:0,z:8,hit:false}];
+      const v0=s.car.vz;
+      for(let i=0;i<40;i++)step(s,1/60,{steer:0,drift:false});
+      expect(s.over).toBe(false);
+      expect(s.objs.every(o=>o.kind!==kind||o.hit)).toBe(true);
+      expect(s.debris.length).toBeGreaterThan(0);
+      expect(s.events.includes(kind==='cone'?'bump':'smash')).toBe(true);
+      expect(s.car.vz).toBeLessThan(v0+3);
+    }
+  });
+  it('a glancing hit on a van shoves the car sideways and damages it instead of ending the run', () => {
+    const s=initial();s.nextRow=1e9;s.car.x=-0.1;s.objs=[{kind:'van',x:1.6,z:14,hit:false}];
+    for(let i=0;i<180;i++)step(s,1/60,{steer:0,drift:false});
+    expect(s.over).toBe(false);
+    expect(s.car.x).toBeLessThan(0);
+    expect(s.events.includes('bump')).toBe(true);
+  });
+  it('scraping the wall is survivable, too much damage is not', () => {
+    const s=initial();s.nextRow=1e9;
+    for(let i=0;i<120;i++)step(s,1/60,{steer:1,drift:false});
+    expect(s.over).toBe(false);
+    const t=initial();t.nextRow=1e9;t.damage=99.9;t.objs=[{kind:'crate',x:0,z:6,hit:false}];
+    for(let i=0;i<30;i++)step(t,1/60,{steer:0,drift:false});
+    expect(t.over).toBe(true);
   });
   it('does not jump after crashing',()=>{const s=initial();s.over=true;expect(jump(s)).toBe(false);expect(s.jumps).toBe(0);});
 });
@@ -141,9 +182,9 @@ describe('ramp, trucks and cars', () => {
   it('the player can dodge a truck by changing lane', () => {
     const s = initial(); s.nextRow = 1e9;
     s.objs.push({ kind: 'truck', x: 0, z: 90, hit: false, vz: TRUCK_SPEED });
-    for (let i = 0; i < 20; i++) step(s, 1 / 60, { steer: 1, drift: false });
-    for (let i = 0; i < 20; i++) step(s, 1 / 60, { steer: -0.2, drift: false });
-    expect(s.car.x).toBeGreaterThan(2);
+    for (let i = 0; i < 40; i++) step(s, 1 / 60, { steer: 1, drift: false });
+    for (let i = 0; i < 10; i++) step(s, 1 / 60, { steer: 0, drift: false });
+    expect(s.car.x).toBeGreaterThan(2.4);
     for (let i = 0; i < 300 && !s.over; i++) step(s, 1 / 60, { steer: 0, drift: false });
     expect(s.over).toBe(false);
   });

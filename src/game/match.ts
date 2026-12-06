@@ -2,15 +2,15 @@
 export type Mode = "survivor" | "race";
 export type Scenery = "day" | "sunset" | "night" | "snow";
 export type RoomSettings = { mode: Mode; scenery: Scenery; jump: boolean; drift: boolean; noCoin: boolean; isPublic: boolean };
-export type RoomPlayer = { name: string; car: string; rating: number };
+export type RoomPlayer = { name: string; car: string; xp: number; skin: string | null; wheels: string | null; effect: string | null };
 export type RoomStatus = "lobby" | "playing" | "finished";
 export type Room = {
   code: string; hostUid: string; status: RoomStatus; ranked: boolean; seed: number;
-  settings: RoomSettings; players: Record<string, RoomPlayer>; winner: string | null; startedAt: number | null;
+  settings: RoomSettings; players: Record<string, RoomPlayer>; winner: string | null; startedAt: number | null; round?: number;
 };
 export type Live = {
   x: number; y: number; z: number; yaw: number; pitch: number; vx: number; vz: number;
-  alive: boolean; score: number; car: string; name: string; t: number; diedAt: number | null;
+  alive: boolean; score: number; car: string; name: string; t: number; diedAt: number | null; round?: number;
 };
 
 export const MAX_PLAYERS = 4;
@@ -71,29 +71,45 @@ export function eloDelta(mine: number, theirs: number, won: boolean): number {
   return Math.round(24 * ((won ? 1 : 0) - expected));
 }
 
-/** Suaviza e extrapola as posições recebidas (poucas atualizações por segundo). */
+/** Interpolação por "snapshots": mostra os outros jogadores ~120 ms no passado, entre duas posições recebidas, o que elimina o efeito de lag. */
+export const INTERP_DELAY = 0.12;
+type Snap = { at: number; x: number; y: number; z: number; yaw: number; pitch: number; vx: number; vz: number; alive: boolean };
 export class GhostTracker {
-  private last = new Map<string, { live: Live; at: number }>();
-  private shown = new Map<string, { x: number; y: number; z: number; yaw: number; pitch: number }>();
+  private snaps = new Map<string, { snaps: Snap[]; live: Live }>();
   push(id: string, live: Live, at: number) {
-    const prev = this.last.get(id);
-    if (!prev || prev.live.t !== live.t) this.last.set(id, { live, at });
+    const e = this.snaps.get(id) ?? { snaps: [], live };
+    const last = e.snaps[e.snaps.length - 1];
+    if (last && last.x === live.x && last.z === live.z && last.alive === live.alive && at - last.at < 0.01) return;
+    e.snaps.push({ at, x: live.x, y: live.y, z: live.z, yaw: live.yaw, pitch: live.pitch, vx: live.vx, vz: live.vz, alive: live.alive });
+    if (e.snaps.length > 12) e.snaps.shift();
+    e.live = live;
+    this.snaps.set(id, e);
   }
-  /** Chamar uma vez por frame. */
+  /** `now` em segundos. Chamar uma vez por frame. */
   frame(now: number, ignore: string): { id: string; name: string; carId: string; x: number; y: number; z: number; yaw: number; pitch: number; alive: boolean }[] {
     const out = [];
-    for (const [id, { live, at }] of this.last) {
-      if (id === ignore) continue;
-      const dt = Math.min(0.6, Math.max(0, (now - at) / 1000));
-      const tx = live.alive ? live.x + live.vx * dt : live.x, tz = live.alive ? live.z + live.vz * dt : live.z;
-      const cur = this.shown.get(id) ?? { x: tx, y: live.y, z: tz, yaw: live.yaw, pitch: live.pitch };
-      const k = 0.25;
-      cur.x += (tx - cur.x) * k; cur.y += (live.y - cur.y) * k; cur.z += (tz - cur.z) * k;
-      cur.yaw += (live.yaw - cur.yaw) * k; cur.pitch += (live.pitch - cur.pitch) * k;
-      this.shown.set(id, cur);
-      out.push({ id, name: live.name, carId: live.car, x: cur.x, y: cur.y, z: cur.z, yaw: cur.yaw, pitch: cur.pitch, alive: live.alive });
+    const t = now - INTERP_DELAY;
+    for (const [id, e] of this.snaps) {
+      if (id === ignore || e.snaps.length === 0) continue;
+      let a: Snap | undefined, b: Snap | undefined;
+      for (let i = e.snaps.length - 1; i >= 0; i--) {
+        const sn = e.snaps[i] as Snap;
+        if (sn.at <= t) { a = sn; b = e.snaps[i + 1]; break; }
+      }
+      const first = e.snaps[0] as Snap, last = e.snaps[e.snaps.length - 1] as Snap;
+      let x: number, y: number, z: number, yaw: number, pitch: number;
+      if (!a) { x = first.x; y = first.y; z = first.z; yaw = first.yaw; pitch = first.pitch; }
+      else if (b) {
+        const k = Math.max(0, Math.min(1, (t - a.at) / Math.max(0.001, b.at - a.at)));
+        x = a.x + (b.x - a.x) * k; y = a.y + (b.y - a.y) * k; z = a.z + (b.z - a.z) * k; yaw = a.yaw + (b.yaw - a.yaw) * k; pitch = a.pitch + (b.pitch - a.pitch) * k;
+      } else {
+        // sem posição mais nova: continua na mesma velocidade por no máximo meio segundo
+        const dt = Math.min(0.5, t - a.at);
+        x = a.x + (a.alive ? a.vx * dt : 0); y = a.y; z = a.z + (a.alive ? a.vz * dt : 0); yaw = a.yaw; pitch = a.pitch;
+      }
+      out.push({ id, name: e.live.name, carId: e.live.car, x, y, z, yaw, pitch, alive: last.alive });
     }
     return out;
   }
-  reset() { this.last.clear(); this.shown.clear(); }
+  reset() { this.snaps.clear(); }
 }

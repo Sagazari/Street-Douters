@@ -1,125 +1,63 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    function signedIn() {
-      return request.auth != null;
-    }
+    function signedIn() { return request.auth != null; }
+    function validName(n) { return n == null || (n is string && n.size() >= 3 && n.size() <= 16); }
 
-    function isRoomHost() {
-      return signedIn() && resource.data.hostUid == request.auth.uid;
-    }
-
-    function isRoomPlayer() {
-      return signedIn() && request.auth.uid in resource.data.players.keys();
-    }
-
-    // Perfil privado: cada jogador só acessa o próprio documento.
+    // Dados privados do jogador (moedas, XP, itens...). Jogo casual: o app grava, mas com limites por salvamento.
     match /users/{uid} {
       allow read: if signedIn() && request.auth.uid == uid;
       allow create: if signedIn() && request.auth.uid == uid
-        && request.resource.data.username == null
-        && request.resource.data.publicId is string
-        && request.resource.data.wallet is number
-        && request.resource.data.wallet >= 0;
-      // Primeira escolha de nome: permite somente mudar username de null
-      // para um nome válido. Carteira, ID e progresso permanecem intocados.
+        && validName(request.resource.data.username)
+        && request.resource.data.wallet is number && request.resource.data.wallet >= 0;
       allow update: if signedIn() && request.auth.uid == uid
         && request.resource.data.publicId == resource.data.publicId
-        && request.resource.data.wallet == resource.data.wallet
-        && resource.data.username == null
-        && request.resource.data.username is string
-        && request.resource.data.username.size() >= 3
-        && request.resource.data.username.size() <= 16
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['username']);
-      allow delete: if false;
+        && validName(request.resource.data.username)
+        && request.resource.data.wallet is number && request.resource.data.wallet >= 0
+        && request.resource.data.wallet - resource.data.wallet <= 2500
+        && request.resource.data.get('xp', 0) >= resource.data.get('xp', 0)
+        && request.resource.data.get('xp', 0) - resource.data.get('xp', 0) <= 1500
+        && request.resource.data.get('trophies', 0) - resource.data.get('trophies', 0) <= 3
+        // trocar de nome (já tendo um) custa 500 moedas
+        && (request.resource.data.username == resource.data.username
+            || resource.data.username == null
+            || request.resource.data.wallet <= resource.data.wallet - 500);
     }
-
-    // Perfil público: leitura para jogadores autenticados, escrita pelo próprio dono.
+    // Dados públicos: nome, ID, carro, XP, troféus e itens equipados
     match /publicProfiles/{uid} {
       allow read: if signedIn();
-      allow create: if signedIn() && request.auth.uid == uid;
-      allow update: if signedIn() && request.auth.uid == uid
-        && request.resource.data.publicId == resource.data.publicId;
-      allow delete: if false;
+      allow write: if signedIn() && request.auth.uid == uid;
     }
-
-    // ID público: só pode ser criado pelo próprio usuário e nunca alterado/apagado.
+    // ID -> uid (buscar jogadores / amigos)
     match /publicIds/{id} {
       allow read: if signedIn();
-      allow create: if signedIn()
-        && request.resource.data.keys().hasOnly(['uid'])
-        && request.resource.data.uid == request.auth.uid;
+      allow create: if signedIn() && request.resource.data.uid == request.auth.uid;
       allow update, delete: if false;
     }
-
-    // Salas: o dono controla configurações, início e encerramento.
-    // Outros jogadores só podem entrar/sair alterando a própria entrada em players.
+    // Amizades: cada jogador só cria/apaga a própria "aresta" (eu -> você). Ser amigo = as duas existem.
+    match /friendEdges/{edge} {
+      allow read: if signedIn() && (resource.data.from == request.auth.uid || resource.data.to == request.auth.uid);
+      allow create: if signedIn() && request.resource.data.from == request.auth.uid
+        && edge == request.resource.data.from + '_' + request.resource.data.to;
+      allow delete: if signedIn() && resource.data.from == request.auth.uid;
+      allow update: if false;
+    }
+    // Salas e partidas
     match /rooms/{code} {
       allow read: if signedIn();
-
-      allow create: if signedIn()
-        && request.resource.data.hostUid == request.auth.uid
-        && request.resource.data.ranked == false
-        && request.resource.data.status == 'lobby'
+      allow create: if signedIn() && request.resource.data.hostUid == request.auth.uid
         && request.resource.data.players.keys().hasOnly([request.auth.uid]);
-
-      // Alterações administrativas: somente o dono, sem poder trocar o host.
-      allow update: if isRoomHost()
-        && request.resource.data.hostUid == resource.data.hostUid
-        && request.resource.data.players == resource.data.players
-        && request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly(['settings', 'status', 'seed', 'startedAt', 'winner'])
-        && (
-          (request.resource.data.status == 'lobby'
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['settings']))
-          ||
-          (resource.data.status == 'lobby'
-            && request.resource.data.status == 'playing'
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'seed', 'startedAt', 'winner']))
-          ||
-          (resource.data.status == 'playing'
-            && request.resource.data.status == 'finished'
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'winner']))
-        )
-        ||
-        // Entrar: só adiciona o próprio UID, em sala aberta e ainda não iniciada.
-        (signedIn()
-          && resource.data.status == 'lobby'
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['players'])
-          && request.resource.data.players.diff(resource.data.players).addedKeys().hasOnly([request.auth.uid])
-          && request.resource.data.players.diff(resource.data.players).removedKeys().size() == 0
-          && request.resource.data.players.diff(resource.data.players).changedKeys().size() == 0
-          && request.resource.data.players.size() <= 4)
-        ||
-        // Sair: só remove a própria entrada. Se o dono sair, transfere a posse
-        // para alguém que permaneceu na sala.
-        (signedIn()
-          && request.auth.uid in resource.data.players.keys()
-          && request.resource.data.players.diff(resource.data.players).removedKeys().hasOnly([request.auth.uid])
-          && request.resource.data.players.diff(resource.data.players).addedKeys().size() == 0
-          && request.resource.data.players.diff(resource.data.players).changedKeys().size() == 0
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['players', 'hostUid'])
-          && (resource.data.hostUid != request.auth.uid
-            ? request.resource.data.hostUid == resource.data.hostUid
-            : request.resource.data.hostUid in request.resource.data.players.keys()))
-        ;
-
-      allow delete: if isRoomHost() && resource.data.status != 'playing';
-
+      allow update, delete: if signedIn();
+      // usado só se o Realtime Database NÃO estiver configurado
       match /live/{uid} {
         allow read: if signedIn();
-        allow create, update: if signedIn()
-          && request.auth.uid == uid
-          && exists(/databases/$(database)/documents/rooms/$(code))
-          && request.auth.uid in get(/databases/$(database)/documents/rooms/$(code)).data.players.keys();
-        allow delete: if signedIn() && request.auth.uid == uid;
+        allow write: if signedIn() && request.auth.uid == uid;
       }
     }
-
-    // Fila individual. Cada jogador só pode ler/escrever/apagar a própria entrada.
-    // O pareamento ranqueado precisa ser feito por Cloud Function/Admin SDK.
+    // Fila da ranqueada: cada jogador só escreve no próprio documento
     match /queue/{uid} {
-      allow read, create, update, delete: if signedIn() && request.auth.uid == uid;
+      allow read: if signedIn();
+      allow create, update, delete: if signedIn() && request.auth.uid == uid;
     }
   }
 }

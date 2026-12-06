@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { initial, jump, step } from "../game/engine";
-import { GhostTracker, RACE_DISTANCE, eloDelta, evaluate, mulberry32, newCode, normalizeCode, type Live } from "../game/match";
+import { GhostTracker, INTERP_DELAY, RACE_DISTANCE, eloDelta, evaluate, mulberry32, newCode, normalizeCode, type Live } from "../game/match";
 
 const live = (o: Partial<Live> = {}): Live => ({ x: 0, y: 0, z: 100, yaw: 0, pitch: 0, vx: 0, vz: 20, alive: true, score: 0, car: "skyline", name: "A", t: 1000, diedAt: null, ...o });
 
@@ -69,14 +69,24 @@ describe("ranking and ghosts", () => {
     expect(eloDelta(1000, 1000, false)).toBe(-12);
     expect(eloDelta(900, 1100, true)).toBeGreaterThan(eloDelta(1100, 900, true));
   });
-  it("ghosts glide toward the latest position and extrapolate", () => {
+  it("ghosts are interpolated between two received positions (no teleporting)", () => {
     const g = new GhostTracker();
-    g.push("a", live({ z: 100, vz: 20, t: 1 }), 0);
-    let out = g.frame(0, "me");
-    expect(out[0]?.z).toBeCloseTo(100, 5);
-    g.push("a", live({ z: 120, vz: 20, t: 2 }), 100);
-    for (let i = 0; i < 30; i++) out = g.frame(100, "me");
-    expect(out[0]?.z).toBeGreaterThan(119);
-    expect(g.frame(0, "a").length).toBe(0);
+    g.push("a", live({ z: 100, vz: 20, t: 1 }), 1.0);
+    g.push("a", live({ z: 102, vz: 20, t: 2 }), 1.1);
+    g.push("a", live({ z: 104, vz: 20, t: 3 }), 1.2);
+    const mid = g.frame(1.1 + INTERP_DELAY, "me")[0];
+    expect(mid?.z).toBeCloseTo(102, 5);
+    const between = g.frame(1.15 + INTERP_DELAY, "me")[0];
+    expect(between?.z).toBeGreaterThan(102);
+    expect(between?.z).toBeLessThan(104);
+    expect(g.frame(1.1, "a").length).toBe(0);
+  });
+  it("ghosts keep moving briefly when updates stop, then hold", () => {
+    const g = new GhostTracker();
+    g.push("a", live({ z: 100, vz: 20, t: 1 }), 1.0);
+    const later = g.frame(1.0 + INTERP_DELAY + 0.3, "me")[0];
+    expect(later?.z).toBeCloseTo(106, 3);
+    const much = g.frame(5, "me")[0];
+    expect(much?.z).toBeCloseTo(110, 3);
   });
 });

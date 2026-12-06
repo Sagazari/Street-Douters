@@ -30,17 +30,33 @@ export const TRUCK_SPEED = -12;
 export const TRUCK_LEN = 7;
 export const TRUCK_H = 3.1;
 
+// Vehicle dynamics (single-track "bicycle" model, arcade tuned)
+export const AXLE = 1.25; // distance from the center to each axle (m)
+export const WHEEL_X = 0.95; // lateral wheel offset
+export const WHEEL_Z = 1.15; // rear axle offset from the car center
+export const MAX_STEER = 0.52; // front wheel angle at full lock (rad)
+export const GRIP_AXLE = 15; // max lateral acceleration per axle (m/s^2) on asphalt
+export const SLIDE_GRIP = 0.5; // rear grip multiplier while the handbrake is held
+export const CORNER_STIFF = 70; // lateral force per rad of slip
+export const YAW_INERTIA = 1.7;
+export const MAX_DAMAGE = 100;
+
 export type Kind = "barrier" | "coin" | "ramp" | "van" | "cone" | "crate" | "truck";
 export type Obj = { kind: Kind; x: number; z: number; hit: boolean; vz?: number };
 export type Car = {
-  x: number; z: number; y: number; vx: number; vz: number; vy: number; yaw: number; steer: number;
+  x: number; z: number; y: number; vx: number; vz: number; vy: number; yaw: number; yawRate: number; steer: number;
   air: boolean; ramp: Obj | null;
   /** nose-up positive (rad) */
   pitch: number; pitchV: number;
   /** body offset over the wheels (m, negative = compressed) */
   susp: number; suspV: number;
 };
-export type Ev = "coin" | "crash" | "jump" | "launch" | "land" | "driftStart" | "driftEnd";
+export type Ev = "coin" | "crash" | "jump" | "launch" | "land" | "driftStart" | "driftEnd" | "bump" | "smash";
+/** pedaços voando depois de uma batida (cones, caixas) */
+export type Debris = { kind: "cone" | "plank"; x: number; y: number; z: number; vx: number; vy: number; vz: number; rot: number; spin: number; age: number };
+/** marcas de pneu e fumaça saindo das rodas de trás */
+export type Mark = { ax: number; az: number; bx: number; bz: number };
+export type Puff = { x: number; y: number; z: number; vx: number; vy: number; vz: number; age: number; life: number; size: number };
 export type CarStats = { maxSpeed: number; turn: number; drift: number };
 export const DEFAULT_STATS: CarStats = { maxSpeed: MAX_SPEED, turn: 1, drift: 1 };
 export type Rules = { jump: boolean; drift: boolean; /** 0 = espaçamento normal; >0 = fixo (partidas online iguais para todos) */ spacing: number };
@@ -49,17 +65,19 @@ export type State = {
   car: Car; target: number; coins: number; driftPts: number; driftCombo: number;
   objs: Obj[]; nextRow: number; over: boolean; time: number; jumps: number; noCoin: boolean;
   stats: CarStats; events: Ev[]; drifting: boolean; rules: Rules;
+  damage: number; shake: number; debris: Debris[]; marks: Mark[]; smoke: Puff[]; lastL: [number, number] | null; lastR: [number, number] | null;
 };
 export type Input = { steer: number; drift: boolean };
 
 export function initial(noCoin = false, stats: CarStats = DEFAULT_STATS, rules: Rules = DEFAULT_RULES): State {
   return {
     car: {
-      x: 0, z: 0, y: 0, vx: 0, vz: START_SPEED, vy: 0, yaw: 0, steer: 0,
+      x: 0, z: 0, y: 0, vx: 0, vz: START_SPEED, vy: 0, yaw: 0, yawRate: 0, steer: 0,
       air: false, ramp: null, pitch: 0, pitchV: 0, susp: 0, suspV: 0,
     },
     target: START_SPEED, coins: 0, driftPts: 0, driftCombo: 0, objs: [], nextRow: 48, over: false, time: 0, jumps: 0, noCoin,
     stats, events: [], drifting: false, rules,
+    damage: 0, shake: 0, debris: [], marks: [], smoke: [], lastL: null, lastR: null,
   };
 }
 
@@ -139,19 +157,48 @@ function tickStep(s: State, dt: number, input: Input, rnd: () => number): void {
   let vF = c.vx * fx + c.vz * fz;
   let vR = c.vx * rx + c.vz * rz;
   if (grounded) {
+    // engine pulls toward the target speed; sliding scrubs speed
     vF += (s.target - vF) * (1 - Math.exp(-ENGINE * dt / 4));
-    vR *= Math.exp(-(wantDrift ? DRIFT_GRIP / s.stats.drift : GRIP) * dt);
-    const turn = TURN * s.stats.turn * Math.min(1, vF / 8) * (wantDrift ? DRIFT_TURN : 1);
-    c.yaw += c.steer * turn * dt;
-    if (!wantDrift) c.yaw *= Math.exp(-0.6 * dt); // self-centering
-    c.yaw = Math.max(-MAX_YAW, Math.min(MAX_YAW, c.yaw));
+    const speed = Math.max(vF, 4);
+    const beta = Math.atan2(vR, speed); // body slip angle
+    // lane-keeping / counter-steer assist so touch controls stay drivable
+    let steerCmd = c.steer;
+    if (wantDrift) steerCmd += Math.max(-1, Math.min(1, beta * 1.7)) * (1 - 0.3 * Math.abs(c.steer));
+    else steerCmd += -Math.max(-1, Math.min(1, Math.atan2(c.vx, Math.max(c.vz, 4)) * 3.2)) * (1 - Math.abs(c.steer));
+    steerCmd = Math.max(-1, Math.min(1, steerCmd));
+    const delta = steerCmd * MAX_STEER / (1 + vF / 22) * s.stats.turn * (wantDrift ? 0.7 : 1);
+    // slip angles at each axle and lateral tire forces (saturating = real grip limit)
+    const w = c.yawRate;
+    const alphaF = Math.atan2(vR + AXLE * w, speed) - delta;
+    const alphaR = Math.atan2(vR - AXLE * w, speed);
+    const gripR = GRIP_AXLE * (wantDrift ? SLIDE_GRIP / Math.max(0.7, s.stats.drift) : 1.35);
+    const fyF = -Math.max(-GRIP_AXLE, Math.min(GRIP_AXLE, CORNER_STIFF * alphaF));
+    const fyR = -Math.max(-gripR, Math.min(gripR, CORNER_STIFF * alphaR));
+    vR += (fyF * Math.cos(delta) + fyR - vF * w) * dt;
+    vF += (w * vR - Math.min(Math.abs(vR), 12) * (wantDrift ? 0.9 : 0.25) * Math.sign(vF)) * dt;
+    c.yawRate += ((AXLE * fyF * Math.cos(delta) - AXLE * fyR) / YAW_INERTIA) * dt;
+    // freio de mão: o traseiro solta e a traseira do carro "chuta" para fora da curva
+    if (wantDrift) c.yawRate += c.steer * 2.4 * Math.min(1, vF / 14) * dt;
+    // keep the nose from spinning all the way around
+    const yawLimit = wantDrift ? 0.5 : 0.8;
+    if (Math.abs(c.yaw) > yawLimit) c.yawRate -= Math.sign(c.yaw) * 30 * (Math.abs(c.yaw) - yawLimit) * dt;
+    c.yawRate *= Math.exp(-0.9 * dt);
+    c.yaw += c.yawRate * dt;
+    c.yaw = Math.max(-MAX_YAW - 0.4, Math.min(MAX_YAW + 0.4, c.yaw));
+  } else {
+    c.yaw += c.yawRate * dt;
+    c.yawRate *= Math.exp(-1.2 * dt);
   }
-  c.vx = fx * vF + rx * vR;
-  c.vz = Math.max(4, fz * vF + rz * vR);
+  {
+    const nfx = Math.sin(c.yaw), nfz = Math.cos(c.yaw), nrx = Math.cos(c.yaw), nrz = -Math.sin(c.yaw);
+    c.vx = nfx * vF + nrx * vR;
+    c.vz = Math.max(4, nfz * vF + nrz * vR);
+  }
 
   // drift scoring + events
   const slip = Math.abs(vR);
   const nowDrifting = grounded && wantDrift && slip > DRIFT_MIN_SLIP;
+  const sliding = grounded && slip > DRIFT_MIN_SLIP * 0.8;
   if (nowDrifting) {
     s.driftCombo += slip * dt;
     s.driftPts += slip * dt * 3;
@@ -213,10 +260,16 @@ function tickStep(s: State, dt: number, input: Input, rnd: () => number): void {
   // walls bounce and scrub speed
   const lim = ROAD_HALF - CAR_W / 2;
   if (Math.abs(c.x) > lim) {
-    c.x = Math.sign(c.x) * lim;
-    c.vx = -c.vx * 0.3;
-    c.vz *= 0.92;
-    c.yaw *= 0.5;
+    const side = Math.sign(c.x);
+    c.x = side * lim;
+    const into = c.vx * side; // speed pushing into the wall
+    if (into > 0) {
+      c.vx = -c.vx * 0.2;
+      c.yawRate -= side * Math.min(1.2, into * 0.08);
+      if (into > 5) { s.shake = Math.max(s.shake, Math.min(0.8, into * 0.05)); s.damage += into * 1.2; s.events.push("bump"); }
+    }
+    c.vz *= Math.exp(-0.5 * dt); // grinding along the wall
+    c.yaw *= Math.exp(-3 * dt);
   }
 
   while (s.nextRow < c.z + 160) spawnRow(s, rnd);
@@ -239,12 +292,75 @@ function tickStep(s: State, dt: number, input: Input, rnd: () => number): void {
         o.hit = true; s.coins++; s.events.push("coin");
         if (s.noCoin) crash(s);
       }
-    } else if (o.kind !== "ramp") {
-      const width = o.kind === "cone" ? 1.1 : o.kind === "van" ? 1.9 : o.kind === "truck" ? 2.1 : 1.6;
-      const length = o.kind === "truck" ? TRUCK_LEN / 2 + 1.1 : o.kind === "van" ? 3.5 : 2.1;
-      const height = o.kind === "truck" ? TRUCK_H : o.kind === "van" ? 2.5 : o.kind === "crate" ? 1.6 : 1.1;
-      if (dx < width && dz < length && c.y < height) crash(s);
+      continue;
     }
+    if (o.kind === "ramp") continue;
+    const width = o.kind === "cone" ? 1.1 : o.kind === "van" ? 1.9 : o.kind === "truck" ? 2.1 : 1.6;
+    const length = o.kind === "truck" ? TRUCK_LEN / 2 + 1.1 : o.kind === "van" ? 3.5 : 2.1;
+    const height = o.kind === "truck" ? TRUCK_H : o.kind === "van" ? 2.5 : o.kind === "crate" ? 1.6 : 1.1;
+    if (!(dx < width && dz < length && c.y < height)) continue;
+    const relSpeed = c.vz - (o.vz ?? 0);
+    if (o.kind === "cone" || o.kind === "crate") {
+      // soft objects: knocked away, they fly, the car loses speed and takes some damage
+      o.hit = true;
+      const side = c.x >= o.x ? -1 : 1;
+      const parts = o.kind === "cone" ? 1 : 5;
+      for (let i = 0; i < parts; i++) {
+        s.debris.push({ kind: o.kind === "cone" ? "cone" : "plank", x: o.x + (rnd() - 0.5), y: 0.3, z: o.z, vx: -side * (2 + rnd() * 5) + c.vx * 0.3, vy: 3 + rnd() * 5, vz: c.vz * (0.9 + rnd() * 0.5), rot: rnd() * 6, spin: (rnd() - 0.5) * 18, age: 0 });
+      }
+      const loss = o.kind === "cone" ? 0.97 : 0.9;
+      c.vz *= loss;
+      s.target = Math.max(START_SPEED, s.target * (o.kind === "cone" ? 0.985 : 0.94));
+      s.damage += o.kind === "cone" ? 3 : 18;
+      s.shake = Math.max(s.shake, o.kind === "cone" ? 0.25 : 0.55);
+      s.events.push(o.kind === "cone" ? "bump" : "smash");
+      continue;
+    }
+    // solid objects (van, truck, barrier): head-on = crash, a glancing hit shoves the car away
+    const ox = width - dx;
+    const headOn = ox > 0.9 || relSpeed > 30; // more than half the car engaged = head-on
+    if (headOn) { crash(s); continue; }
+    const side = c.x >= o.x ? 1 : -1;
+    c.x += side * ox;
+    c.vx = side * Math.max(3, Math.abs(c.vx) * 0.5 + 2);
+    c.yawRate += side * 1.3;
+    c.vz *= 0.9;
+    s.target = Math.max(START_SPEED, s.target * 0.96);
+    s.damage += 24;
+    s.shake = Math.max(s.shake, 0.8);
+    s.events.push("bump");
+  }
+  if (s.damage >= MAX_DAMAGE) crash(s);
+
+  // wreckage flying and bouncing
+  for (const d of s.debris) {
+    d.age += dt;
+    d.vy -= GRAVITY * dt;
+    d.x += d.vx * dt; d.y += d.vy * dt; d.z += d.vz * dt;
+    d.rot += d.spin * dt;
+    if (d.y < 0.05) { d.y = 0.05; d.vy = Math.abs(d.vy) * 0.35; d.vx *= 0.7; d.vz *= 0.85; d.spin *= 0.7; }
+  }
+  s.debris = s.debris.filter((d) => d.age < 2.5 && d.z > c.z - 8);
+  s.shake = Math.max(0, s.shake - dt * 2.2);
+  s.damage = Math.max(0, s.damage - dt * 1.5); // slowly "recovers" so scrapes are not instantly fatal
+
+  // rear-wheel skid marks + tire smoke follow the real path of the rear wheels
+  {
+    const cy = Math.cos(c.yaw), sy = Math.sin(c.yaw);
+    const wheelAt = (lx: number): [number, number] => [c.x + lx * cy - WHEEL_Z * sy, c.z - lx * sy - WHEEL_Z * cy];
+    const L = wheelAt(-WHEEL_X), R = wheelAt(WHEEL_X);
+    if (sliding && !c.air) {
+      if (s.lastL) s.marks.push({ ax: s.lastL[0], az: s.lastL[1], bx: L[0], bz: L[1] });
+      if (s.lastR) s.marks.push({ ax: s.lastR[0], az: s.lastR[1], bx: R[0], bz: R[1] });
+      s.lastL = L; s.lastR = R;
+      for (const w of [L, R]) {
+        if (rnd() < dt * 38) s.smoke.push({ x: w[0], y: 0.15, z: w[1], vx: (rnd() - 0.5) * 1.5 - c.vx * 0.08, vy: 0.8 + rnd() * 1.2, vz: -c.vz * 0.18 + (rnd() - 0.5), age: 0, life: 0.7 + rnd() * 0.6, size: 0.5 + rnd() * 0.5 });
+      }
+    } else { s.lastL = null; s.lastR = null; }
+    if (s.marks.length > 600) s.marks.splice(0, s.marks.length - 600);
+    for (const p of s.smoke) { p.age += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt; p.size += dt * 1.6; }
+    s.smoke = s.smoke.filter((p) => p.age < p.life);
   }
   s.objs = s.objs.filter((o) => o.z > c.z - 10);
+  if (s.marks.length && (s.marks[0] as Mark).az < c.z - 40) s.marks = s.marks.filter((m) => m.az > c.z - 40);
 }
