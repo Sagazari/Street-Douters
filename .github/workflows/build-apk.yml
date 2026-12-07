@@ -1,27 +1,27 @@
-name: Gerar APK
 
-# Gera um APK (Android) que abre o jogo hospedado online, usando Capacitor.
-# Defina a URL pelo campo abaixo ou em Settings > Secrets and variables > Actions > Variables > SITE_URL
+name: Gerar APK
 
 on:
   workflow_dispatch:
     inputs:
-      site_url: https://streetdouters.onrender.com
-        description: "URL https do jogo hospedado (ex.: https://meujogo.onrender.com)"
+      site_url:
+        description: "URL HTTPS do jogo hospedado"
         required: false
-        default:
+        type: string
+        default: "https://streetdouters.onrender.com"
 
 jobs:
   apk:
     runs-on: ubuntu-latest
     env:
       SITE_URL: ${{ inputs.site_url || vars.SITE_URL }}
+
     steps:
       - name: Validar URL
         run: |
           case "${SITE_URL:-}" in
             https://*) echo "URL ok: $SITE_URL" ;;
-            *) echo "Informe uma URL começando com https:// (input site_url ou variável SITE_URL)."; exit 1 ;;
+            *) echo "Informe uma URL começando com https://"; exit 1 ;;
           esac
 
       - uses: actions/checkout@v4
@@ -41,12 +41,12 @@ jobs:
           npm init -y
           npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
           mkdir www
-          echo '<!doctype html><title>Street Detours</title>' > www/index.html
+          echo '<!doctype html><title>Street Douters</title>' > www/index.html
           node -e '
             const fs = require("fs");
             fs.writeFileSync("capacitor.config.json", JSON.stringify({
               appId: "com.streetdetours.game",
-              appName: "Street Detours",
+              appName: "Street Douters",
               webDir: "www",
               server: { url: process.env.SITE_URL, cleartext: false }
             }, null, 2));
@@ -60,5 +60,5 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: street-detours-apk
+          name: street-douters-apk
           path: apk/android/app/build/outputs/apk/debug/app-debug.apk
