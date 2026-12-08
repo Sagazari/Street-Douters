@@ -425,9 +425,7 @@ export function draw(c:CanvasRenderingContext2D,s:State,w:number,h:number,p:Pale
   }
   ghosts.forEach(g=>items.push({z:g.z,draw:()=>ghostItem(c,cam,s,p,g)}));
   items.push({z:s.car.z,draw:()=>drawCar(c,cam,s,p,spec,menu,look)});items.sort((a,b)=>b.z-a.z);items.forEach(item=>item.draw());
-  if(!menu&&s.driftCombo>0) {
-    c.globalAlpha=Math.min(0.4,s.driftCombo*0.04);for(const x of [-0.8,0.8])polygon(c,cam,[[s.car.x+x-0.09,0.04,s.car.z-5],[s.car.x+x+0.09,0.04,s.car.z-5],[s.car.x+x+0.09,0.04,s.car.z-1.7],[s.car.x+x-0.09,0.04,s.car.z-1.7]],p.rubber);c.globalAlpha=1;
-  }
+  // (efeito estético antigo do drift, as faixas fixas atrás do carro, foi removido: as marcas reais das rodas de trás e a fumaça ficam)
 }
 
 /** Outros jogadores numa partida online. */

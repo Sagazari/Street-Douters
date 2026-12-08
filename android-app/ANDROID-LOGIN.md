@@ -30,3 +30,10 @@ O botão abria o login do Firebase por **popup/redirect**. Dentro do APK isso sa
 
 ## Aviso sobre a chave
 A chave fixa é de **debug** e está no repositório de propósito (para o SHA-1 ser estável). Serve para instalar o APK direto. Para publicar na Play Store, crie uma chave de release própria, guarde-a em segredo e registre o SHA dela no Firebase.
+
+## Erro "FirebaseAuthentication plugin is not implemented on android"
+Significa que o APK instalado **não tem o módulo nativo do Google** (APK gerado antes dele existir, ou build que não registrou o plugin).
+- O workflow agora **registra o plugin à força** (`node scripts/android.mjs plugins`) depois do `cap sync` e **falha o build** se ele não estiver no projeto.
+- No fim, o workflow abre o APK pronto e confere que `capacitor.plugins.json` e a classe do plugin estão lá dentro.
+- Para corrigir no seu aparelho: **Actions > Gerar APK > Run workflow**, baixe o novo `street-detours-apk` e instale **por cima** do antigo (mesma chave, então o login e os dados continuam).
+- Se mesmo assim o APK for antigo, o jogo agora mostra uma mensagem clara em vez do erro cru.

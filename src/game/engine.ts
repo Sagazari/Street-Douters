@@ -156,6 +156,7 @@ function tickStep(s: State, dt: number, input: Input, rnd: () => number): void {
   const rx = Math.cos(c.yaw), rz = -Math.sin(c.yaw); // right
   let vF = c.vx * fx + c.vz * fz;
   let vR = c.vx * rx + c.vz * rz;
+  let classic = false; // drift clássico recompõe a velocidade com o eixo de ANTES de girar (é isso que faz o carro escorregar)
   if (grounded) {
     // engine pulls toward the target speed
     vF += (s.target - vF) * (1 - Math.exp(-ENGINE * dt / 4));
@@ -169,33 +170,23 @@ function tickStep(s: State, dt: number, input: Input, rnd: () => number): void {
       c.yaw = Math.max(-MAX_YAW, Math.min(MAX_YAW, c.yaw));
       c.yawRate = (c.yaw - before) / dt; // o drift começa continuando esse giro
     } else {
-      // drift: modelo de pneus (a traseira solta e o carro desliza seguindo o caminho das rodas de trás)
-      const speed = Math.max(vF, 4);
-      const beta = Math.atan2(vR, speed); // ângulo de escorregamento do corpo
-      // contra-esterço automático para o drift não virar peão
-      const steerCmd = Math.max(-1, Math.min(1, c.steer + Math.max(-1, Math.min(1, beta * 1.7)) * (1 - 0.3 * Math.abs(c.steer))));
-      const delta = steerCmd * MAX_STEER / (1 + vF / 22) * s.stats.turn * 0.7;
-      const w = c.yawRate;
-      const alphaF = Math.atan2(vR + AXLE * w, speed) - delta;
-      const alphaR = Math.atan2(vR - AXLE * w, speed);
-      const gripR = GRIP_AXLE * (SLIDE_GRIP / Math.max(0.7, s.stats.drift));
-      const fyF = -Math.max(-GRIP_AXLE, Math.min(GRIP_AXLE, CORNER_STIFF * alphaF));
-      const fyR = -Math.max(-gripR, Math.min(gripR, CORNER_STIFF * alphaR));
-      vR += (fyF * Math.cos(delta) + fyR - vF * w) * dt;
-      vF += (w * vR - Math.min(Math.abs(vR), 12) * 0.9 * Math.sign(vF)) * dt;
-      c.yawRate += ((AXLE * fyF * Math.cos(delta) - AXLE * fyR) / YAW_INERTIA) * dt;
-      c.yawRate += c.steer * 2.4 * Math.min(1, vF / 14) * dt; // chute da traseira
-      if (Math.abs(c.yaw) > 0.5) c.yawRate -= Math.sign(c.yaw) * 30 * (Math.abs(c.yaw) - 0.5) * dt;
-      c.yawRate *= Math.exp(-0.9 * dt);
-      c.yaw += c.yawRate * dt;
-      c.yaw = Math.max(-MAX_YAW - 0.4, Math.min(MAX_YAW + 0.4, c.yaw));
+      // drift CLÁSSICO (o da versão antiga): o pneu solta (pouca aderência lateral), o carro gira mais
+      // e escorrega de lado até o ângulo máximo; ao soltar o drift ele volta a aderir sozinho.
+      classic = true;
+      vR *= Math.exp(-(DRIFT_GRIP / s.stats.drift) * dt);
+      const turn = TURN * s.stats.turn * Math.min(1, vF / 8) * DRIFT_TURN;
+      const before = c.yaw;
+      c.yaw += c.steer * turn * dt;
+      c.yaw = Math.max(-MAX_YAW, Math.min(MAX_YAW, c.yaw));
+      c.yawRate = (c.yaw - before) / dt;
     }
   } else {
     c.yaw += c.yawRate * dt;
     c.yawRate *= Math.exp(-1.2 * dt);
   }
   {
-    const nfx = Math.sin(c.yaw), nfz = Math.cos(c.yaw), nrx = Math.cos(c.yaw), nrz = -Math.sin(c.yaw);
+    const nfx = classic ? fx : Math.sin(c.yaw), nfz = classic ? fz : Math.cos(c.yaw);
+    const nrx = classic ? rx : Math.cos(c.yaw), nrz = classic ? rz : -Math.sin(c.yaw);
     c.vx = nfx * vF + nrx * vR;
     c.vz = Math.max(4, nfz * vF + nrz * vR);
   }

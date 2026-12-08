@@ -1,4 +1,4 @@
-// Prepara o projeto Android gerado pelo Capacitor. Uso: node scripts/android.mjs <config|patch|verify>
+// Prepara o projeto Android gerado pelo Capacitor. Uso: node scripts/android.mjs <config|patch|plugins|verify>
 // config: escreve o capacitor.config.json | patch: tela cheia, paisagem, ícones, splash, google-services | verify: confere tudo
 import fs from "node:fs";
 import path from "node:path";
@@ -128,6 +128,44 @@ function patch() {
   console.log("patch ok");
 }
 
+const PLUGIN_NAME = "FirebaseAuthentication";
+const PLUGIN_PKG_DIR = "@capacitor-firebase/authentication";
+
+/** Acha a classe Java do plugin no node_modules (o pacote muda entre versões; lemos o código-fonte em vez de adivinhar). */
+function findPluginClass() {
+  const src = path.join(ROOT, "node_modules", PLUGIN_PKG_DIR, "android", "src", "main", "java");
+  let found = null;
+  walk(src, (f) => {
+    if (found || !f.endsWith("FirebaseAuthenticationPlugin.java")) return;
+    const code = read(f);
+    const pkg = /^\s*package\s+([\w.]+);/m.exec(code)?.[1];
+    if (pkg) found = `${pkg}.FirebaseAuthenticationPlugin`;
+  });
+  return found;
+}
+
+/** O erro \"FirebaseAuthentication plugin is not implemented on android\" = o plugin não estava registrado no app nativo. Aqui garantimos isso. */
+function plugins() {
+  const file = A("app", "src", "main", "assets", "capacitor.plugins.json");
+  if (!fs.existsSync(file)) die("capacitor.plugins.json não existe. Rode 'npx cap sync android' antes.");
+  const cls = findPluginClass();
+  if (!cls) die(`Não achei o código nativo de ${PLUGIN_PKG_DIR} em node_modules. Rode 'npm install' em android-app/.`);
+  let list = [];
+  try { list = JSON.parse(read(file)); } catch { die("capacitor.plugins.json inválido."); }
+  const entry = list.find((p) => p.pkg === PLUGIN_PKG_DIR || /FirebaseAuthenticationPlugin$/.test(p.classpath || ""));
+  if (!entry) { list.push({ pkg: PLUGIN_PKG_DIR, classpath: cls }); console.log(`plugin ${PLUGIN_NAME} NÃO estava registrado: adicionado (${cls})`); }
+  else if (entry.classpath !== cls) { entry.classpath = cls; console.log(`plugin ${PLUGIN_NAME}: classpath corrigido (${cls})`); }
+  else console.log(`plugin ${PLUGIN_NAME} já registrado (${cls})`);
+  fs.writeFileSync(file, JSON.stringify(list, null, "\t") + "\n");
+  // o código do plugin também precisa estar no gradle (cap sync faz isso; conferimos)
+  const settings = read(A("capacitor.settings.gradle"));
+  if (!/capacitor-firebase-authentication/.test(settings)) die("capacitor.settings.gradle não inclui o módulo capacitor-firebase-authentication (o cap sync não instalou o plugin).");
+  const appBuild = read(A("app", "capacitor.build.gradle"));
+  if (!/capacitor-firebase-authentication/.test(appBuild)) die("app/capacitor.build.gradle não depende de capacitor-firebase-authentication.");
+  if (!/google-services/.test(read(A("app", "build.gradle")))) die("app/build.gradle não aplica o plugin google-services (o login Google não acharia o client id).");
+  console.log("plugins ok: Google nativo registrado no Android");
+}
+
 function verify() {
   const errors = [];
   const xml = read(A("app", "src", "main", "AndroidManifest.xml"));
@@ -152,4 +190,4 @@ function verify() {
   console.log("verify ok: orientação, tela cheia, google-services e SHA-1 conferem");
 }
 
-({ config, patch, verify }[process.argv[2]] || (() => die("Use: config | patch | verify")))();
+({ config, patch, plugins, verify }[process.argv[2]] || (() => die("Use: config | patch | verify")))();

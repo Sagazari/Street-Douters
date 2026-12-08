@@ -77,6 +77,10 @@ export async function signInGoogle(): Promise<void> {
 /** Android: o plugin abre a conta do Google do aparelho, devolve o ID token e o SDK web faz o login com ele (skipNativeAuth). */
 async function signInGoogleNative(): Promise<void> {
   const { m, auth } = await services();
+  // APK antigo (gerado antes do módulo do Google) não traz o plugin nativo: avisamos em português em vez do erro cru do Capacitor.
+  let pluginReady = true;
+  try { pluginReady = Capacitor.isPluginAvailable("FirebaseAuthentication"); } catch { /* segue e deixa o plugin responder */ }
+  if (!pluginReady) throw new Error("Este APK é antigo e não tem o módulo do Google. Gere o APK de novo em Actions > Gerar APK e instale por cima.");
   const { FirebaseAuthentication } = await import("@capacitor-firebase/authentication");
   let idToken: string | null | undefined, accessToken: string | null | undefined;
   try {
@@ -84,6 +88,7 @@ async function signInGoogleNative(): Promise<void> {
     idToken = res.credential?.idToken; accessToken = res.credential?.accessToken;
   } catch (e) {
     const msg = String((e as { message?: string }).message ?? e);
+    if (/not implemented on android/i.test(msg)) throw new Error("Este APK é antigo e não tem o módulo do Google. Gere o APK de novo em Actions > Gerar APK e instale por cima.");
     if (/cancel|dismiss|closed|12501|16/i.test(msg)) return; // o jogador fechou o seletor de contas
     throw new Error(/10|DEVELOPER_ERROR|sha|nonce|no credential/i.test(msg)
       ? "O Google recusou este app. Confira o SHA-1 e o google-services.json (veja ANDROID-LOGIN.md)." : msg);
