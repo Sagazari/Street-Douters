@@ -5,60 +5,112 @@ on:
   workflow_dispatch:
     inputs:
       site_url:
-        description: "URL HTTPS do jogo hospedado"
+        description: "URL HTTPS do Street Douters"
         required: false
         type: string
         default: "https://streetdouters.onrender.com"
 
+permissions:
+  contents: read
+
+concurrency:
+  group: street-douters-apk
+  cancel-in-progress: false
+
 jobs:
   apk:
+    name: Gerar Street Douters APK
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+
     env:
-      SITE_URL: ${{ inputs.site_url || vars.SITE_URL }}
+      SITE_URL: ${{ inputs.site_url || vars.SITE_URL || 'https://streetdouters.onrender.com' }}
 
     steps:
+      - name: Início
+        run: |
+          echo "Iniciando geração do Street Douters"
+          echo "URL: $SITE_URL"
+
       - name: Validar URL
         run: |
-          case "${SITE_URL:-}" in
-            https://*) echo "URL ok: $SITE_URL" ;;
-            *) echo "Informe uma URL começando com https://"; exit 1 ;;
+          case "$SITE_URL" in
+            https://*) echo "URL válida" ;;
+            *) echo "URL inválida"; exit 1 ;;
           esac
 
-      - uses: actions/checkout@v4
+      - name: Baixar repositório
+        uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
+      - name: Configurar Node
+        uses: actions/setup-node@v4
         with:
           node-version: 20
 
-      - uses: actions/setup-java@v4
+      - name: Configurar Java
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
 
-      - name: Criar projeto Capacitor
+      - name: Preparar Capacitor
         run: |
-          mkdir apk && cd apk
+          mkdir -p apk
+          cd apk
+
           npm init -y
+
           npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
-          mkdir www
-          echo '<!doctype html><title>Street Douters</title>' > www/index.html
+
+          mkdir -p www
+
+          echo '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"></head><body></body></html>' > www/index.html
+
           node -e '
             const fs = require("fs");
             fs.writeFileSync("capacitor.config.json", JSON.stringify({
               appId: "com.streetdetours.game",
               appName: "Street Douters",
               webDir: "www",
-              server: { url: process.env.SITE_URL, cleartext: false }
+              server: {
+                url: process.env.SITE_URL,
+                cleartext: false
+              }
             }, null, 2));
           '
+
           npx cap add android
           npx cap sync android
 
       - name: Compilar APK
         working-directory: apk/android
-        run: ./gradlew assembleDebug --no-daemon
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon --stacktrace
 
-      - uses: actions/upload-artifact@v4
+      - name: Validar APK
+        run: |
+          APK="apk/android/app/build/outputs/apk/debug/app-debug.apk"
+
+          if [ ! -s "$APK" ]; then
+            echo "ERRO: APK não encontrado ou vazio."
+            exit 1
+          fi
+
+          mkdir -p entrega
+          cp "$APK" entrega/Street-Douters.apk
+
+          echo "APK criado:"
+          ls -lh entrega/Street-Douters.apk
+
+      - name: Publicar APK
+        uses: actions/upload-artifact@v4
         with:
-          name: street-douters-apk
-          path: apk/android/app/build/outputs/apk/debug/app-debug.apk
+          name: Street-Douters-APK
+          path: entrega/Street-Douters.apk
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Concluído
+        run: echo "Street Douters APK gerado com sucesso!"
+        
