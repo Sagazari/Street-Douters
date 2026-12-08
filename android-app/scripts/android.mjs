@@ -68,10 +68,12 @@ public class MainActivity extends BridgeActivity {
       lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
       window.setAttributes(lp);
     }
+    window.setStatusBarColor(Color.TRANSPARENT);
+    window.setNavigationBarColor(Color.TRANSPARENT);
     WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(window, window.getDecorView());
     if (controller != null) {
       controller.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-      controller.hide(WindowInsetsCompat.Type.systemBars());
+      controller.hide(WindowInsetsCompat.Type.statusBars() | WindowInsetsCompat.Type.navigationBars());
     }
   }
 
@@ -125,20 +127,40 @@ function patch() {
   const gs = process.env.GOOGLE_SERVICES_JSON_PATH;
   if (!gs || !fs.existsSync(gs)) die("google-services.json não encontrado (veja ANDROID-LOGIN.md).");
   fs.copyFileSync(gs, A("app", "google-services.json"));
-  console.log("patch ok");
+  // O plugin Google Services precisa estar declarado no Gradle do projeto e aplicado ao app.
+  const rootGradle = A("build.gradle");
+  let rootBuild = read(rootGradle);
+  const googlePlugin = "id 'com.google.gms.google-services' version '4.4.2' apply false";
+  if (!rootBuild.includes("com.google.gms.google-services")) {
+    const pluginsBlock = /plugins\s*\{/.exec(rootBuild);
+    if (pluginsBlock) {
+      const at = pluginsBlock.index + pluginsBlock[0].length;
+      rootBuild = rootBuild.slice(0, at) + `\n    ${googlePlugin}` + rootBuild.slice(at);
+    } else {
+      rootBuild = `plugins {\n    ${googlePlugin}\n}\n\n` + rootBuild;
+    }
+    fs.writeFileSync(rootGradle, rootBuild);
+  }
+  const appGradle = A("app", "build.gradle");
+  let appBuild = read(appGradle);
+  if (!appBuild.includes("com.google.gms.google-services")) {
+    appBuild += "\n\napply plugin: 'com.google.gms.google-services'\n";
+    fs.writeFileSync(appGradle, appBuild);
+  }
+  console.log("patch ok: google-services.json e Gradle configurados");
 }
 
 const PLUGIN_NAME = "FirebaseAuthentication";
 const PLUGIN_PKG_DIR = "@capacitor-firebase/authentication";
 
-/** Acha a classe Java do plugin no node_modules (o pacote muda entre versões; lemos o código-fonte em vez de adivinhar). */
+/** Acha a classe nativa do plugin em Java OU Kotlin. O pacote 7.x pode distribuir a implementação Kotlin. */
 function findPluginClass() {
-  const src = path.join(ROOT, "node_modules", PLUGIN_PKG_DIR, "android", "src", "main", "java");
+  const src = path.join(ROOT, "node_modules", PLUGIN_PKG_DIR, "android", "src", "main");
   let found = null;
   walk(src, (f) => {
-    if (found || !f.endsWith("FirebaseAuthenticationPlugin.java")) return;
+    if (found || !/FirebaseAuthenticationPlugin\.(java|kt)$/.test(f)) return;
     const code = read(f);
-    const pkg = /^\s*package\s+([\w.]+);/m.exec(code)?.[1];
+    const pkg = /^\s*package\s+([\w.]+)/m.exec(code)?.[1];
     if (pkg) found = `${pkg}.FirebaseAuthenticationPlugin`;
   });
   return found;

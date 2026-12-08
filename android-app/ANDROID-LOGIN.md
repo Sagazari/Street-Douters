@@ -33,7 +33,8 @@ A chave fixa é de **debug** e está no repositório de propósito (para o SHA-1
 
 ## Erro "FirebaseAuthentication plugin is not implemented on android"
 Significa que o APK instalado **não tem o módulo nativo do Google** (APK gerado antes dele existir, ou build que não registrou o plugin).
-- O workflow agora **registra o plugin à força** (`node scripts/android.mjs plugins`) depois do `cap sync` e **falha o build** se ele não estiver no projeto.
+- O workflow executa `npm ls` para confirmar a instalação, configura o Google Services no Gradle, sincroniza o Capacitor e registra o plugin nativo depois do `cap sync`.
+- O verificador localiza a implementação do plugin tanto em arquivos Java quanto Kotlin (o pacote pode distribuir a classe Kotlin), valida o registro e a dependência Gradle e **falha o build** se algo estiver ausente.
 - No fim, o workflow abre o APK pronto e confere que `capacitor.plugins.json` e a classe do plugin estão lá dentro.
 - Para corrigir no seu aparelho: **Actions > Gerar APK > Run workflow**, baixe o novo `street-detours-apk` e instale **por cima** do antigo (mesma chave, então o login e os dados continuam).
 - Se mesmo assim o APK for antigo, o jogo agora mostra uma mensagem clara em vez do erro cru.
