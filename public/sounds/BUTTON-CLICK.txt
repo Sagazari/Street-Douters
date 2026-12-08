@@ -1,0 +1,4 @@
+Som de interface enviado pelo usuário.
+O trecho útil foi recortado para aproximadamente 0,38 segundo, removendo o silêncio inicial e o restante sem som.
+É reproduzido ao pressionar botões/controles e links, inclusive controles por toque da corrida.
+Volume de efeitos: 46%. O botão de som geral também silencia este efeito.

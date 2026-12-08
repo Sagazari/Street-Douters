@@ -1,0 +1,36 @@
+STREET DETOURS — PAINEL ADMINISTRATIVO E TOPS
+
+1) PUBLIQUE AS REGRAS DO FIRESTORE
+- Firebase Console > Firestore Database > Rules.
+- Substitua o conteúdo pelas regras do arquivo firestore.rules deste projeto.
+- Clique em Publicar.
+- Não pule esta etapa: sem as regras novas, o painel admin e o conserto de amizades não terão permissão.
+
+2) CEO
+- A conta Google nairboinc@gmail.com é reconhecida como CEO pelas regras.
+- O CEO abre o botão Admin no menu.
+- Para autorizar outro administrador, informe o UID Firebase da conta e o e-mail para identificação.
+- O UID pode ser copiado da busca do jogador (busque pelo ID público ou UID).
+- Somente o CEO pode conceder ou remover acesso de administrador.
+
+3) AÇÕES DO ADMIN
+- Buscar jogador por UID ou ID público.
+- Definir o saldo de moedas.
+- Banir e desbanir jogador.
+- Administradores delegados não podem promover outros administradores.
+
+4) TOPS GLOBAIS
+- Top KM usa o maior percurso registrado em uma corrida (armazenado em metros e exibido em km).
+- Top Drift usa o maior total de pontos de drift de uma corrida.
+- Top Money usa o saldo público de moedas.
+- Cada linha exibe o carro selecionado e os cosméticos registrados no perfil.
+- Perfis antigos recebem os campos de ranking quando voltam a entrar no jogo e sincronizam.
+
+5) AMIZADES
+- O código não faz mais uma leitura getDoc de uma aresta inexistente antes de criar o pedido.
+- As regras agora permitem criar/atualizar somente a aresta cujo remetente é o próprio jogador.
+- Publique firestore.rules para que a correção entre em vigor.
+
+6) BUILD E TESTE
+- Esta entrega contém código-fonte atualizado. O build completo e o teste em aparelho Android não foram executados neste ambiente.
+- Depois de publicar os arquivos no GitHub, aguarde o Render atualizar e execute a Action Gerar APK.
