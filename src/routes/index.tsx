@@ -156,7 +156,7 @@ function Game() {
       if(phaseRef.current==='play'&&go){advance(dt,keys.current);acc+=dt;if(acc>0.08){updateHud();if(runner)setBoard(runner.board());acc=0;}}
       if(runner&&phaseRef.current==='play'&&go){runner.tick(s,appRef.current.username??'Jogador',appRef.current.selected,now);if(s.over)setFallen(true);}
       for(const ev of s.events){if(ev==='launch')runStats.current.ramps++;if(ev==='smash'||ev==='bump')runStats.current.smash++;sound?.handle(ev);}
-      if(sound)sound.update(speedOf(s.car)/s.stats.maxSpeed,s.drifting,s.car.air,phaseRef.current==='play'&&!s.over);
+      if(sound)sound.update(speedOf(s.car)/s.stats.maxSpeed,s.drifting,s.car.air,phaseRef.current==='play'&&!s.over,appRef.current.selected);
       s.events.length=0;
       if(phaseRef.current==='play'&&s.over&&!runner)finish();
       draw(c,s,width,height,paletteFor(sceneryRef.current),phaseRef.current==='menu',viewRef.current,liftRef.current,runner?runner.ghosts(now):[]);

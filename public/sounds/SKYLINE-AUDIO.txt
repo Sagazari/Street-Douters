@@ -1,0 +1,4 @@
+Skyline R34 audio:
+- skyline-engine.mp3: motor loopado, com velocidade de reprodução ligada à rotação/velocidade do jogo.
+- skyline-flutter.mp3: turbo flutter tocado nas trocas de marcha e no início do drift.
+Os outros carros continuam usando o áudio sintetizado original.

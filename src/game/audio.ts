@@ -5,6 +5,7 @@ import type { Ev } from "./engine";
 const MUTE_KEY = "street-detours-muted";
 const SAMPLE_EXT = "mp3";
 type SampleName = "turbo" | "coin" | "crash";
+type CustomSampleName = "skyline-engine" | "skyline-flutter";
 type AC = typeof AudioContext;
 
 export class GameAudio {
@@ -19,6 +20,12 @@ export class GameAudio {
   private screechGain: GainNode | null = null;
   private noise: AudioBuffer | null = null;
   private samples: Partial<Record<SampleName, AudioBuffer>> = {};
+  private customSamples: Partial<Record<CustomSampleName, AudioBuffer>> = {};
+  private skylineEngineSource: AudioBufferSourceNode | null = null;
+  private skylineEngineGain: GainNode | null = null;
+  private skylineEngineRate: AudioParam | null = null;
+  private wasDrifting = false;
+  private activeCar = "";
   private gear = 0;
   muted = false;
 
@@ -76,6 +83,8 @@ export class GameAudio {
     this.screechGain = sg;
 
     for (const name of ["turbo", "coin", "crash"] as const) void this.load(name);
+    void this.loadCustom("skyline-engine", "/sounds/skyline-engine.mp3");
+    void this.loadCustom("skyline-flutter", "/sounds/skyline-flutter.mp3");
   }
 
   private async load(name: SampleName) {
@@ -88,6 +97,55 @@ export class GameAudio {
     } catch { /* sem arquivo: usa o som sintetizado */ }
   }
 
+  private async loadCustom(name: CustomSampleName, url: string) {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    try {
+      const res = await fetch(url);
+      if (!res.ok) return;
+      this.customSamples[name] = await ctx.decodeAudioData(await res.arrayBuffer());
+    } catch { /* mantém o áudio sintetizado se o arquivo não carregar */ }
+  }
+
+  private startSkylineEngine() {
+    const ctx = this.ctx, master = this.master, sample = this.customSamples["skyline-engine"];
+    if (!ctx || !master || !sample || this.skylineEngineSource) return;
+    const source = ctx.createBufferSource();
+    source.buffer = sample;
+    source.loop = true;
+    const gain = ctx.createGain();
+    gain.gain.value = 0;
+    source.connect(gain);
+    gain.connect(master);
+    source.start();
+    this.skylineEngineSource = source;
+    this.skylineEngineGain = gain;
+    this.skylineEngineRate = source.playbackRate;
+  }
+
+  private stopSkylineEngine() {
+    if (this.skylineEngineSource) {
+      try { this.skylineEngineSource.stop(); } catch { /* já parado */ }
+      this.skylineEngineSource.disconnect();
+    }
+    this.skylineEngineGain?.disconnect();
+    this.skylineEngineSource = null;
+    this.skylineEngineGain = null;
+    this.skylineEngineRate = null;
+  }
+
+  private playSkylineFlutter() {
+    const ctx = this.ctx, master = this.master, sample = this.customSamples["skyline-flutter"];
+    if (!ctx || !master || !sample || this.muted) { this.turboFlutter(); return; }
+    const src = ctx.createBufferSource();
+    src.buffer = sample;
+    const gain = ctx.createGain();
+    gain.gain.value = 0.9;
+    src.connect(gain);
+    gain.connect(master);
+    src.start();
+  }
+
   setMuted(m: boolean) {
     this.muted = m;
     try { localStorage.setItem(MUTE_KEY, m ? "1" : "0"); } catch { /* storage off */ }
@@ -95,7 +153,7 @@ export class GameAudio {
   }
 
   /** Chamado todo frame durante a corrida. speed01 = velocidade / máxima. */
-  update(speed01: number, drifting: boolean, airborne: boolean, running: boolean) {
+  update(speed01: number, drifting: boolean, airborne: boolean, running: boolean, carId = "skyline") {
     const ctx = this.ctx;
     if (!ctx || !this.saw || !this.sub || !this.engineGain || !this.engineFilter || !this.whine || !this.whineGain || !this.screechGain) return;
     const t = ctx.currentTime;
@@ -103,8 +161,24 @@ export class GameAudio {
       this.engineGain.gain.setTargetAtTime(0, t, 0.08);
       this.whineGain.gain.setTargetAtTime(0, t, 0.08);
       this.screechGain.gain.setTargetAtTime(0, t, 0.05);
+      this.skylineEngineGain?.gain.setTargetAtTime(0, t, 0.08);
+      this.wasDrifting = false;
+      this.activeCar = carId;
       return;
     }
+    const isSkyline = carId === "skyline";
+    if (isSkyline) {
+      this.startSkylineEngine();
+      const normalizedRpm = Math.max(0, Math.min(1, speed01));
+      this.skylineEngineRate?.setTargetAtTime(0.72 + normalizedRpm * 0.95, t, 0.08);
+      this.skylineEngineGain?.gain.setTargetAtTime(this.muted ? 0 : 0.62 + normalizedRpm * 0.16, t, 0.08);
+    } else {
+      if (this.activeCar === "skyline") this.stopSkylineEngine();
+      this.skylineEngineGain?.gain.setTargetAtTime(0, t, 0.08);
+    }
+    if (isSkyline && drifting && !this.wasDrifting) this.play("turbo");
+    this.wasDrifting = drifting;
+    this.activeCar = carId;
     // 5 marchas: a rotação sobe dentro de cada marcha e cai na troca (com o "stu-tu-tu-tu" do turbo)
     const g = Math.min(4, Math.floor(speed01 * 5));
     if (g > this.gear) this.play("turbo");
@@ -116,13 +190,13 @@ export class GameAudio {
     this.saw.frequency.setTargetAtTime(f, t, 0.04);
     this.sub.frequency.setTargetAtTime(f * 1.004, t, 0.04);
     this.engineFilter.frequency.setTargetAtTime(1100 + rpm * 2600, t, 0.05);
-    this.engineGain.gain.setTargetAtTime(0.085 + rpm * 0.05, t, 0.05);
+    this.engineGain.gain.setTargetAtTime(isSkyline ? 0 : 0.085 + rpm * 0.05, t, 0.05);
     this.whine.frequency.setTargetAtTime(2200 + speed01 * 3600 + rpm * 800, t, 0.05);
     this.whineGain.gain.setTargetAtTime(0.008 + speed01 * speed01 * 0.03, t, 0.08);
     this.screechGain.gain.setTargetAtTime(drifting ? 0.16 : 0, t, 0.04);
   }
 
-  reset() { this.gear = 0; }
+  reset() { this.gear = 0; this.wasDrifting = false; }
 
   handle(ev: Ev) {
     switch (ev) {
@@ -141,6 +215,10 @@ export class GameAudio {
   play(name: SampleName) {
     if (!this.ctx || !this.master || this.muted) return;
     const sample = this.samples[name];
+    if (name === "turbo" && this.activeCar === "skyline" && this.customSamples["skyline-flutter"]) {
+      this.playSkylineFlutter();
+      return;
+    }
     if (sample) {
       const src = this.ctx.createBufferSource(); src.buffer = sample; src.connect(this.master); src.start();
       return;
@@ -241,6 +319,7 @@ export class GameAudio {
   }
 
   stop() {
+    this.stopSkylineEngine();
     void this.ctx?.suspend();
   }
 }
