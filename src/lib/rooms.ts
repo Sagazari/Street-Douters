@@ -157,6 +157,7 @@ export async function leaveQueue(uid: string): Promise<void> {
   const { m, db } = await services();
   await m.fs.deleteDoc(m.fs.doc(db, "queue", uid));
 }
+const queueSeen = new Map<string, { t: number; at: number }>();
 /** Chamar a cada ~3 s enquanto procura. Devolve o código da sala quando achar alguém. */
 export async function tryMatch(uid: string, me: RoomPlayer): Promise<string | null> {
   const { m, db } = await services();
@@ -165,7 +166,13 @@ export async function tryMatch(uid: string, me: RoomPlayer): Promise<string | nu
   const now = Date.now();
   await updateDoc(doc(db, "queue", uid), { t: now }).catch(() => undefined); // "estou aqui"
   const snap = await getDocs(query(collection(db, "queue"), where("group", "==", group), limit(20)));
-  const others = snap.docs.map((d) => d.data() as QueueDoc).filter((q) => q.uid !== uid && now - q.t < 25000);
+  // Frescor pela hora em que VIMOS o batimento mudar (o relógio do outro aparelho pode estar adiantado/atrasado)
+  const others = snap.docs.map((d) => d.data() as QueueDoc).filter((q) => {
+    if (q.uid === uid) return false;
+    const seen = queueSeen.get(q.uid);
+    if (!seen || seen.t !== q.t) { queueSeen.set(q.uid, { t: q.t, at: now }); return true; }
+    return now - seen.at < 25000;
+  });
   // 1) alguém já abriu uma sala para mim?
   for (const o of others) {
     if (!o.room) continue;

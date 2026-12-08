@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ArrowLeft, ArrowRight, ArrowUp, ChevronsUp, Play, Pause, RotateCcw, Maximize, Minimize, Trophy, Coins, Flag, ChevronRight, X, Volume2, VolumeX, Warehouse, User, Users, Swords, Target, Gift, UserCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { AccountPanel } from '../components/AccountPanel';
+import { Boot } from '../components/Boot';
 import { FriendsPanel as FriendsPanelAlias } from '../components/Friends';
 import { Garage } from '../components/Garage';
 import { MissionsPanel } from '../components/Missions';
@@ -32,7 +33,7 @@ export const Route = createFileRoute('/')({
     {name:'description',content:'Dirija um Skyline R34, faça drift, salte rampas, desvie de caminhões, suba de rank e abra baús em Street Detours.'},
     {property:'og:title',content:'Street Detours — A rua é sua'},
     {property:'og:description',content:'Corrida infinita com drift, salas online, ranqueada, baús e garagem.'},
-    {property:'og:type',content:'website'},{name:'twitter:card',content:'summary_large_image'},
+    {property:'og:type',content:'website'},{property:'og:image',content:'/brand/og-image.jpg'},{name:'twitter:card',content:'summary_large_image'},{name:'twitter:image',content:'/brand/og-image.jpg'},
   ]}), component:Game,
 });
 type Phase='menu'|'play'|'pause'|'over';
@@ -60,7 +61,7 @@ function Game() {
   const [phase,setPhase]=useState<Phase>('menu'),[hud,setHud]=useState<Hud>(emptyHud);
   const [noCoin,setNoCoin]=useState(false),[full,setFull]=useState(false),[help,setHelp]=useState(false),[ready,setReady]=useState(false);
   const [panel,setPanelState]=useState<Panel>('none'),[previewLook,setPreviewLook]=useState<Look>({car:'skyline',skin:null,wheels:null,effect:null}),[muted,setMuted]=useState(false);
-  const [showChest,setShowChest]=useState(false),[profileOf,setProfileOf]=useState<PublicProfile|null>(null);
+  const [booted,setBooted]=useState(false),[showChest,setShowChest]=useState(false),[profileOf,setProfileOf]=useState<PublicProfile|null>(null);
   const [returnCode,setReturnCode]=useState<string|null>(null),[rankedFlag,setRankedFlag]=useState(false),[onlineKey,setOnlineKey]=useState(0);
   const car=carById(app.selected);
   const equippedLook:Look={car:app.selected,skin:app.equipped.skin,wheels:app.equipped.wheels,effect:app.equipped.effect};
@@ -176,6 +177,7 @@ function Game() {
   );
   return <main ref={stage} className={`game-stage ${match?'in-match':''} ${panel==='online'&&phase==='menu'?'in-lobby':''}`} data-ready={ready}>
     <canvas ref={canvas} className="game-canvas" aria-label={`Pista de Street Detours com ${car.name} ${car.model}`} />
+    {!booted&&<Boot onDone={()=>setBooted(true)} />}
     <div className={`scene-vignette ${phase==='menu'?'menu-vignette':''}`} />
     <header className="game-header">
       <div className="brand"><span className="brand-symbol">S<span>D</span><i /></span><div><strong>STREET DETOURS</strong><small>URBAN RUN / VOL. 01</small></div></div>

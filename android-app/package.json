@@ -1,0 +1,15 @@
+{
+  "name": "street-detours-android",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Casca Android (Capacitor) do Street Detours. O jogo roda hospedado; o login Google, a tela cheia e a orientação são nativos.",
+  "dependencies": {
+    "@capacitor-firebase/authentication": "^7.0.0",
+    "@capacitor/android": "^7.0.0",
+    "@capacitor/core": "^7.0.0",
+    "firebase": "^11.10.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^7.0.0"
+  }
+}

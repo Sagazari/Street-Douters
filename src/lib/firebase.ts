@@ -2,7 +2,11 @@
 // quando a configuração existe, então o jogo funciona como convidado sem ela.
 import type { Equipped } from "../game/cosmetics";
 import type { MissionState } from "../game/progress";
+import { Capacitor } from "@capacitor/core";
 import { firebaseConfig, firebaseConfigured, realtimeConfigured } from "./firebase-config";
+
+/** Dentro do APK (Capacitor) o login Google precisa ser NATIVO: popup/redirect no WebView perdem o estado ("missing initial state"). */
+export const isNativeApp = (): boolean => { try { return Capacitor.isNativePlatform(); } catch { return false; } }
 
 /** Tudo que o jogador acumula (vai para a nuvem). */
 export type ProfileData = {
@@ -26,8 +30,15 @@ async function mods(): Promise<Mods> {
 }
 export async function services() {
   const m = await mods();
-  const app = m.app.getApps().length ? m.app.getApp() : m.app.initializeApp(firebaseConfig);
-  return { m, app, auth: m.auth.getAuth(app), db: m.fs.getFirestore(app) };
+  const fresh = !m.app.getApps().length;
+  const app = fresh ? m.app.initializeApp(firebaseConfig) : m.app.getApp();
+  // No app Android a sessão fica no armazenamento do WebView (IndexedDB, com localStorage de reserva): continua ao fechar e abrir.
+  let auth: import("firebase/auth").Auth;
+  if (fresh && isNativeApp()) {
+    try { auth = m.auth.initializeAuth(app, { persistence: [m.auth.indexedDBLocalPersistence, m.auth.browserLocalPersistence] }); }
+    catch { auth = m.auth.getAuth(app); }
+  } else auth = m.auth.getAuth(app);
+  return { m, app, auth, db: m.fs.getFirestore(app) };
 }
 /** Realtime Database (opcional): usado para as posições ao vivo. */
 export async function realtime() {
@@ -45,7 +56,9 @@ export async function watchAuth(cb: (u: AuthUser | null) => void): Promise<() =>
   return m.auth.onAuthStateChanged(auth, (u) => cb(u ? { uid: u.uid, displayName: u.displayName, email: u.email } : null));
 }
 
+/** Entrar com Google. No APK usa o seletor de contas do Android; na web continua com popup (e redirect de reserva). */
 export async function signInGoogle(): Promise<void> {
+  if (isNativeApp()) return signInGoogleNative();
   const { m, auth } = await services();
   const provider = new m.auth.GoogleAuthProvider();
   try {
@@ -60,9 +73,29 @@ export async function signInGoogle(): Promise<void> {
     throw e;
   }
 }
+
+/** Android: o plugin abre a conta do Google do aparelho, devolve o ID token e o SDK web faz o login com ele (skipNativeAuth). */
+async function signInGoogleNative(): Promise<void> {
+  const { m, auth } = await services();
+  const { FirebaseAuthentication } = await import("@capacitor-firebase/authentication");
+  let idToken: string | null | undefined, accessToken: string | null | undefined;
+  try {
+    const res = await FirebaseAuthentication.signInWithGoogle();
+    idToken = res.credential?.idToken; accessToken = res.credential?.accessToken;
+  } catch (e) {
+    const msg = String((e as { message?: string }).message ?? e);
+    if (/cancel|dismiss|closed|12501|16/i.test(msg)) return; // o jogador fechou o seletor de contas
+    throw new Error(/10|DEVELOPER_ERROR|sha|nonce|no credential/i.test(msg)
+      ? "O Google recusou este app. Confira o SHA-1 e o google-services.json (veja ANDROID-LOGIN.md)." : msg);
+  }
+  if (!idToken) throw new Error("O Google não devolveu o token de acesso. Tente de novo.");
+  await m.auth.signInWithCredential(auth, m.auth.GoogleAuthProvider.credential(idToken, accessToken ?? undefined));
+}
+
 export async function signOutGoogle(): Promise<void> {
   const { m, auth } = await services();
   await m.auth.signOut(auth);
+  if (isNativeApp()) { try { const { FirebaseAuthentication } = await import("@capacitor-firebase/authentication"); await FirebaseAuthentication.signOut(); } catch { /* já estava fora */ } }
 }
 
 /** Preenche campos que contas antigas ainda não têm. */
@@ -157,7 +190,9 @@ export async function findByPublicId(id: string): Promise<PublicProfile | null> 
 export async function addFriend(me: string, other: string): Promise<void> {
   if (me === other) throw new Error("Você não pode adicionar a si mesmo.");
   const { m, db } = await services();
-  await m.fs.setDoc(m.fs.doc(db, "friendEdges", `${me}_${other}`), { from: me, to: other, t: Date.now() });
+  const ref = m.fs.doc(db, "friendEdges", `${me}_${other}`);
+  if ((await m.fs.getDoc(ref).catch(() => null))?.exists()) return; // já adicionado: não é erro
+  await m.fs.setDoc(ref, { from: me, to: other, t: Date.now() });
 }
 export async function removeFriend(me: string, other: string): Promise<void> {
   const { m, db } = await services();

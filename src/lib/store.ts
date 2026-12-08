@@ -33,13 +33,32 @@ function persistLocal() {
   try { localStorage.setItem(KEY, JSON.stringify(profileOf(state))); } catch { /* storage indisponível */ }
 }
 let syncTimer: ReturnType<typeof setTimeout> | null = null;
+let syncFails = 0;
+const syncMessage = (e: unknown) => /permission|insufficient/i.test(String((e as { code?: string; message?: string })?.code ?? "") + String((e as Error)?.message ?? ""))
+  ? "A nuvem recusou o salvamento (regras do Firestore desatualizadas). Publique o firestore.rules do projeto."
+  : "Não consegui salvar na nuvem agora. Seu progresso fica salvo neste aparelho e tento de novo.";
+async function flushCloud() {
+  if (!state.uid || !state.cloud) return;
+  try {
+    await saveProfile(state.uid, profileOf(state));
+    syncFails = 0;
+    if (state.error && /nuvem/i.test(state.error)) set({ error: null }, false);
+  } catch (e) {
+    syncFails++;
+    set({ error: syncMessage(e) }, false);
+    if (syncFails < 6) { if (syncTimer) clearTimeout(syncTimer); syncTimer = setTimeout(() => void flushCloud(), Math.min(30000, 2000 * 2 ** syncFails)); } // nova tentativa com espera crescente
+  }
+}
 function cloudSync() {
   if (!state.uid || !state.cloud) return;
   if (syncTimer) clearTimeout(syncTimer);
-  syncTimer = setTimeout(() => {
-    if (!state.uid) return;
-    void saveProfile(state.uid, profileOf(state)).catch(() => set({ error: "Não consegui salvar na nuvem agora (seu progresso fica salvo neste aparelho)." }, false));
-  }, 700);
+  syncTimer = setTimeout(() => void flushCloud(), 700);
+}
+if (typeof window !== "undefined") {
+  // compra ou prêmio logo antes de fechar/trocar de app: envia na hora, sem esperar o intervalo
+  const now = () => { if (syncTimer) { clearTimeout(syncTimer); syncTimer = null; void flushCloud(); } };
+  window.addEventListener("pagehide", now);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) now(); });
 }
 function set(patch: Partial<AppState>, save = true) {
   state = { ...state, ...patch };

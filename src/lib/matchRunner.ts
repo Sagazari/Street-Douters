@@ -25,7 +25,7 @@ export class MatchRunner {
   async connect() {
     this.offs.push(await watchLive(this.room.code, (id, l) => {
       if ((l.round ?? 0) !== (this.room.round ?? 0)) return; // sobra da rodada anterior
-      this.live[id] = l; this.tracker.push(id, l, performance.now() / 1000);
+      this.live[id] = { ...l, t: Date.now() }; this.tracker.push(id, l, performance.now() / 1000);
     }));
     void clearLive(this.room.code, this.uid).catch(() => undefined);
     void armDisconnect(this.room.code, this.uid).catch(() => undefined);
