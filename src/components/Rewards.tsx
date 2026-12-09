@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
-import { Coins, Star } from "lucide-react";
+import { Coins, Star, Lock, Sparkles, Trophy, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { RARITY, type Item } from "../game/cosmetics";
 import { TIERS, type Reward } from "../game/progress";
-import { dismissPromo, getServerState, getState, openNextChest, subscribe } from "../lib/store";
+import { buyCosmeticChest, dismissPromo, getServerState, getState, openNextChest, subscribe } from "../lib/store";
 import { useSyncExternalStore } from "react";
 import { RankBadge } from "./RankBadge";
 
@@ -113,4 +113,33 @@ export function PromoModal({ onClaim }: { onClaim: () => void }) {
       </section>
     </div>
   );
+}
+
+
+/** Loja de baús cosméticos; baús de classe são ganhos somente na ranqueada. */
+export function ChestShopModal({ onClose, onOpenRanked }: { onClose: () => void; onOpenRanked: () => void }) {
+  const app = useSyncExternalStore(subscribe, getState, getServerState);
+  const [result, setResult] = useState<{ item: Item; duplicate: boolean; refund: number } | null>(null);
+  const [message, setMessage] = useState("");
+  const buy = (kind: Item["kind"]) => {
+    const r = buyCosmeticChest(kind);
+    if (!r) { setMessage("Moedas insuficientes para esse baú."); return; }
+    setMessage(""); setResult(r);
+  };
+  return <div className="modal-scrim chest-shop-scrim" role="dialog" aria-label="Loja de baús">
+    <section className="chest-shop">
+      <button className="chest-shop-close" onClick={onClose} aria-label="Fechar"><X/></button>
+      <div className="eyebrow">GARAGEM · RECOMPENSAS</div><h2>BAÚS</h2>
+      <div className="chest-shop-wallet"><Coins/><b>{app.wallet.toLocaleString("pt-BR")}</b><small>MOEDAS</small></div>
+      {result ? <div className="chest-shop-result"><div className="chest-shop-item"><ItemIcon item={result.item}/></div><small>{result.duplicate ? "ITEM REPETIDO" : "VOCÊ DESBLOQUEOU"}</small><h3>{result.item.name}</h3><p>{result.duplicate ? `Convertido em ${result.refund} moedas.` : result.item.kind === "skin" ? "Nova pele adicionada à garagem." : result.item.kind === "wheels" ? "Novas rodas adicionadas à garagem." : "Novo efeito adicionado à garagem."}</p><Button className="start-button" onClick={()=>setResult(null)}>CONTINUAR</Button></div> : <>
+        <div className="chest-shop-grid">
+          <article><div className="shop-chest-art skin-chest"><Sparkles/></div><b>BAÚ DE PELES</b><small>Pinturas e visuais para seu carro</small><Button onClick={()=>buy("skin")}>320 <Coins/></Button></article>
+          <article><div className="shop-chest-art wheel-chest">◉</div><b>BAÚ DE RODAS</b><small>Aros e estilos exclusivos</small><Button onClick={()=>buy("wheels")}>280 <Coins/></Button></article>
+          <article><div className="shop-chest-art effect-chest">✦</div><b>BAÚ DE EFEITOS</b><small>Fumaça, neon e rastros</small><Button onClick={()=>buy("effect")}>360 <Coins/></Button></article>
+          <article className="ranked-chest"><div className="shop-chest-art rank-chest"><Trophy/></div><b>BAÚ RANQUEADO</b><small>Somente ao subir de classe. Não pode comprar.</small><Button variant="secondary" disabled={app.chests.length===0} onClick={onOpenRanked}><Lock/> {app.chests.length ? `ABRIR (${app.chests.length})` : "BLOQUEADO"}</Button></article>
+        </div>
+        {message && <p className="chest-shop-message">{message}</p>}
+      </>}
+    </section>
+  </div>;
 }

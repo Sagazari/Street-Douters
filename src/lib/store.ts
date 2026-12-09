@@ -16,7 +16,7 @@ export type RunStats = { coins: number; score: number; distance: number; driftPt
 
 const KEY = "street-detours-profile-v2";
 const initialState: AppState = {
-  wallet: 0, owned: [DEFAULT_CAR], selected: DEFAULT_CAR, best: 0, xp: 0, trophies: 0, inventory: [], equipped: NO_EQUIP, chests: [],
+  wallet: 0, owned: [DEFAULT_CAR], selected: DEFAULT_CAR, best: 0, topKm: 0, topDrift: 0, xp: 0, trophies: 0, inventory: [], equipped: NO_EQUIP, chests: [],
   missions: freshMissions("2000-01-01"), username: null, publicId: null, uid: null, email: null,
   loggedIn: false, authLoading: false, cloud: false, error: null, promo: null, friends: { friends: [], incoming: [], outgoing: [] },
 };
@@ -27,7 +27,7 @@ export const subscribe = (l: () => void) => { listeners.add(l); return () => { l
 export const getState = () => state;
 export const getServerState = () => initialState;
 
-const profileOf = (s: AppState): ProfileData => ({ wallet: s.wallet, owned: s.owned, selected: s.selected, best: s.best, xp: s.xp, trophies: s.trophies, inventory: s.inventory, equipped: s.equipped, chests: s.chests, missions: s.missions });
+const profileOf = (s: AppState): ProfileData => ({ wallet: s.wallet, owned: s.owned, selected: s.selected, best: s.best, topKm: s.topKm ?? 0, topDrift: s.topDrift ?? 0, xp: s.xp, trophies: s.trophies, inventory: s.inventory, equipped: s.equipped, chests: s.chests, missions: s.missions });
 
 function persistLocal() {
   try { localStorage.setItem(KEY, JSON.stringify(profileOf(state))); } catch { /* storage indisponível */ }
@@ -94,7 +94,7 @@ export function initStore() {
       const own = (id: string | null) => (id && inventory.includes(id) ? id : null);
       set({
         wallet: Math.max(0, Number(p.wallet) || 0), owned, selected: typeof p.selected === "string" && owned.includes(p.selected) ? p.selected : DEFAULT_CAR,
-        best: Math.max(oldBest, Number(p.best) || 0), xp: Math.max(0, Number(p.xp) || 0), trophies: Math.max(0, Number(p.trophies) || 0), inventory,
+        best: Math.max(oldBest, Number(p.best) || 0), topKm: Math.max(0, Number(p.topKm) || 0), topDrift: Math.max(0, Number(p.topDrift) || 0), xp: Math.max(0, Number(p.xp) || 0), trophies: Math.max(0, Number(p.trophies) || 0), inventory,
         equipped: { skin: own(eq.skin), wheels: own(eq.wheels), effect: own(eq.effect) }, chests: (p.chests ?? []).filter((n) => Number.isInteger(n) && n >= 0 && n <= 6),
         missions: todayMissions(p.missions ?? freshMissions()),
       }, false);
@@ -115,7 +115,7 @@ async function onUser(u: AuthUser | null) {
     const owned = c.owned.filter((id) => CARS.some((x) => x.id === id));
     if (!owned.includes(DEFAULT_CAR)) owned.unshift(DEFAULT_CAR);
     set({
-      wallet: c.wallet, owned, selected: owned.includes(c.selected) ? c.selected : DEFAULT_CAR, best: Math.max(c.best, state.best), xp: c.xp, trophies: c.trophies,
+      wallet: c.wallet, topKm: c.topKm ?? 0, topDrift: c.topDrift ?? 0, owned, selected: owned.includes(c.selected) ? c.selected : DEFAULT_CAR, best: Math.max(c.best, state.best), xp: c.xp, trophies: c.trophies,
       inventory: c.inventory.filter((id) => ALL_ITEMS.some((i) => i.id === id)), equipped: c.equipped, chests: c.chests, missions: todayMissions(c.missions ?? freshMissions()),
       username: c.username, publicId: c.publicId, cloud: true, authLoading: false, error: null,
     });
@@ -163,6 +163,20 @@ export function openNextChest(): { tierIdx: number; rewards: Reward[] } | null {
 /** Dá um baú de uma classe (ex.: recompensa de missão). */
 export function grantChest(tierIdx: number) { set({ chests: [...state.chests, tierIdx] }); }
 
+/** Compra um baú cosmético específico; baús de ranqueada nunca são vendidos. */
+export function buyCosmeticChest(kind: Item["kind"]): { item: Item; duplicate: boolean; refund: number } | null {
+  const prices: Record<Item["kind"], number> = { skin: 320, wheels: 280, effect: 360 };
+  const price = prices[kind];
+  if (state.wallet < price) return null;
+  const pool = ALL_ITEMS.filter((item) => item.kind === kind);
+  if (!pool.length) return null;
+  const item = pool[Math.floor(Math.random() * pool.length)]!;
+  const duplicate = state.inventory.includes(item.id);
+  const refund = duplicate ? Math.round(price * 0.35) : 0;
+  set({ wallet: state.wallet - price + refund, inventory: duplicate ? state.inventory : [...state.inventory, item.id] });
+  return { item, duplicate, refund };
+}
+
 export function equip(kind: Item["kind"], id: string | null) {
   if (id !== null) { const it = itemById(id); if (!it || it.kind !== kind || !state.inventory.includes(id)) return; }
   const key = kind === "skin" ? "skin" : kind === "wheels" ? "wheels" : "effect";
@@ -177,13 +191,13 @@ function progressMissions(stats: Partial<Record<Metric, number>>) {
 }
 /** Fim de uma corrida solo. */
 export function finishRun(r: RunStats) {
-  set({ wallet: state.wallet + r.coins, best: Math.max(state.best, r.score), missions: progressMissions({ runs: 1, coins: r.coins, drift: Math.floor(r.driftPts), distance: Math.floor(r.distance), ramps: r.ramps, smash: r.smash }) });
+  set({ wallet: state.wallet + r.coins, best: Math.max(state.best, r.score), topKm: Math.max(state.topKm ?? 0, r.distance), topDrift: Math.max(state.topDrift ?? 0, r.driftPts), missions: progressMissions({ runs: 1, coins: r.coins, drift: Math.floor(r.driftPts), distance: Math.floor(r.distance), ramps: r.ramps, smash: r.smash }) });
   addXp(runXp(r.score));
 }
 /** Fim de uma partida online (casual ou ranqueada). */
 export function finishMatch(r: RunStats, won: boolean, ranked: boolean, bonusCoins: number) {
   set({
-    wallet: state.wallet + r.coins + (won ? bonusCoins : 0), best: Math.max(state.best, r.score), trophies: state.trophies + (ranked && won ? RANKED_TROPHIES.win : 0),
+    wallet: state.wallet + r.coins + (won ? bonusCoins : 0), best: Math.max(state.best, r.score), topKm: Math.max(state.topKm ?? 0, r.distance), topDrift: Math.max(state.topDrift ?? 0, r.driftPts), trophies: state.trophies + (ranked && won ? RANKED_TROPHIES.win : 0),
     missions: progressMissions({ runs: 1, coins: r.coins, drift: Math.floor(r.driftPts), distance: Math.floor(r.distance), ramps: r.ramps, smash: r.smash, wins: won ? 1 : 0 }),
   });
   addXp(matchXp(won, ranked) + runXp(r.score));

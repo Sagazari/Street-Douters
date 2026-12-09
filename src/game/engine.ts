@@ -7,7 +7,8 @@ export const CAR_L = 3.6;
 // Feel constants
 export const START_SPEED = 18;
 export const MAX_SPEED = 42;
-export const SPEED_GAIN = 0.25; // m/s per second
+export const SPEED_GAIN = 0.25; // ganho legado para chamadas antigas sem pedal
+export const THROTTLE_GAIN = 5.2; // aceleração ao segurar o pedal no HUD
 export const ENGINE = 14; // how fast forward speed reaches target
 export const GRIP = 9; // lateral velocity decay, normal
 export const DRIFT_GRIP = 1.2; // lateral velocity decay while drifting
@@ -17,7 +18,7 @@ export const STEER_RATE = 6; // how fast the wheel turns
 export const MAX_YAW = 1.1;
 export const GRAVITY = 24;
 export const DRIFT_MIN_SLIP = 2.5;
-export const COIN_SPACING = 14;
+export const COIN_SPACING = 10;
 export const JUMP_VY = 10;
 export const MAX_JUMPS = 2;
 // Ramp: a real slope the car drives up, then leaves in the air.
@@ -41,8 +42,9 @@ export const CORNER_STIFF = 70; // lateral force per rad of slip
 export const YAW_INERTIA = 1.7;
 export const MAX_DAMAGE = 100;
 
-export type Kind = "barrier" | "coin" | "ramp" | "van" | "cone" | "crate" | "truck";
-export type Obj = { kind: Kind; x: number; z: number; hit: boolean; vz?: number };
+export type PowerType = "lift" | "boost" | "oil" | "magnet";
+export type Kind = "barrier" | "coin" | "ramp" | "van" | "cone" | "crate" | "truck" | "power" | "oil";
+export type Obj = { kind: Kind; x: number; z: number; hit: boolean; vz?: number; power?: PowerType; id?: string };
 export type Car = {
   x: number; z: number; y: number; vx: number; vz: number; vy: number; yaw: number; yawRate: number; steer: number;
   air: boolean; ramp: Obj | null;
@@ -65,9 +67,9 @@ export type State = {
   car: Car; target: number; coins: number; driftPts: number; driftCombo: number;
   objs: Obj[]; nextRow: number; over: boolean; time: number; jumps: number; noCoin: boolean;
   stats: CarStats; events: Ev[]; drifting: boolean; rules: Rules;
-  damage: number; shake: number; debris: Debris[]; marks: Mark[]; smoke: Puff[]; lastL: [number, number] | null; lastR: [number, number] | null;
+  damage: number; shake: number; oilTimer: number; powerInventory: Record<PowerType, number>; powerTimers: Record<"lift" | "boost" | "magnet", number>; debris: Debris[]; marks: Mark[]; smoke: Puff[]; lastL: [number, number] | null; lastR: [number, number] | null;
 };
-export type Input = { steer: number; drift: boolean };
+export type Input = { steer: number; drift: boolean; accelerate?: boolean; brake?: boolean };
 
 export function initial(noCoin = false, stats: CarStats = DEFAULT_STATS, rules: Rules = DEFAULT_RULES): State {
   return {
@@ -77,7 +79,7 @@ export function initial(noCoin = false, stats: CarStats = DEFAULT_STATS, rules: 
     },
     target: START_SPEED, coins: 0, driftPts: 0, driftCombo: 0, objs: [], nextRow: 48, over: false, time: 0, jumps: 0, noCoin,
     stats, events: [], drifting: false, rules,
-    damage: 0, shake: 0, debris: [], marks: [], smoke: [], lastL: null, lastR: null,
+    damage: 0, shake: 0, oilTimer: 0, powerInventory: { lift: 0, boost: 0, oil: 0, magnet: 0 }, powerTimers: { lift: 0, boost: 0, magnet: 0 }, debris: [], marks: [], smoke: [], lastL: null, lastR: null,
   };
 }
 
@@ -117,9 +119,10 @@ export function jump(s: State): boolean {
 function spawnRow(s: State, rnd: () => number) {
   const z = s.nextRow;
   const free = Math.floor(rnd() * 3);
+  if (Math.floor(z / 48) % 3 === 1) { const types: PowerType[] = ["lift", "boost", "oil", "magnet"]; s.objs.push({ kind: "power", power: types[Math.floor(rnd() * types.length)]!, x: LANES[free]!, z: z + 4, hit: false }); }
   LANES.forEach((x, i) => {
     if (i === free) {
-      for (let k = 0; k < 2; k++) s.objs.push({ kind: "coin", x, z: z + k * COIN_SPACING, hit: false });
+      for (let k = 0; k < 6; k++) s.objs.push({ kind: "coin", x, z: z + k * COIN_SPACING, hit: false });
       return;
     }
     const r = rnd();
@@ -132,6 +135,18 @@ function spawnRow(s: State, rnd: () => number) {
     } else if (r < 0.86) s.objs.push({ kind: "truck", x, z: z + 10, hit: false, vz: TRUCK_SPEED });
   });
   s.nextRow += s.rules.spacing > 0 ? s.rules.spacing : Math.max(48, 58 - s.target * 0.2);
+}
+
+export function activatePower(s: State, type: PowerType): boolean {
+  if (s.over || s.powerInventory[type] <= 0) return false;
+  s.powerInventory[type]--;
+  if (type === "lift") { s.powerTimers.lift = 7; s.car.y = Math.max(s.car.y, 4.2); s.car.vy = 0; s.car.air = false; s.car.ramp = null; }
+  if (type === "boost") { s.powerTimers.boost = 3; s.target = Math.max(s.target, 66); s.damage = 0; }
+  if (type === "magnet") s.powerTimers.magnet = 8;
+  if (type === "oil") {
+    s.objs.push({ kind: "oil", power: "oil", id: `oil-${s.time.toFixed(3)}-${s.car.z.toFixed(2)}`, x: s.car.x, z: s.car.z - 7, hit: false });
+  }
+  return true;
 }
 
 export function step(s: State, dt: number, input: Input, rnd: () => number = Math.random): void {
@@ -147,7 +162,21 @@ function tickStep(s: State, dt: number, input: Input, rnd: () => number): void {
   if (s.over) return;
   const c = s.car;
   s.time += dt;
-  s.target = Math.min(s.stats.maxSpeed, s.target + SPEED_GAIN * dt);
+  const wasLifted = s.powerTimers.lift > 0;
+  const wasBoosted = s.powerTimers.boost > 0;
+  for (const key of Object.keys(s.powerTimers) as (keyof State["powerTimers"])[]) s.powerTimers[key] = Math.max(0, s.powerTimers[key] - dt);
+  if (wasLifted && s.powerTimers.lift === 0) { s.car.air = true; s.car.vy = -1; }
+  if (wasBoosted && s.powerTimers.boost === 0) s.target = Math.min(s.target, s.stats.maxSpeed);
+  const boosted = s.powerTimers.boost > 0;
+  s.oilTimer = Math.max(0, s.oilTimer - dt);
+  const maxSpeed = boosted ? Math.max(s.stats.maxSpeed, 66) : s.stats.maxSpeed;
+  const throttle = input.accelerate ?? true;
+  const legacyThrottle = input.accelerate === undefined;
+  const braking = input.brake ?? false;
+  if (boosted) s.target = maxSpeed;
+  else if (throttle && !braking) s.target = Math.min(maxSpeed, s.target + (legacyThrottle ? SPEED_GAIN : THROTTLE_GAIN) * dt);
+  else if (braking) s.target = Math.max(0, s.target - 34 * dt);
+  else s.target = Math.max(10, s.target - 3.2 * dt);
   c.steer += (input.steer - c.steer) * (1 - Math.exp(-STEER_RATE * dt));
 
   const wantDrift = input.drift && s.rules.drift;
@@ -159,10 +188,10 @@ function tickStep(s: State, dt: number, input: Input, rnd: () => number): void {
   let classic = false; // drift clássico recompõe a velocidade com o eixo de ANTES de girar (é isso que faz o carro escorregar)
   if (grounded) {
     // engine pulls toward the target speed
-    vF += (s.target - vF) * (1 - Math.exp(-ENGINE * dt / 4));
+    vF += (s.target - vF) * (1 - Math.exp(-(braking ? 22 : ENGINE) * dt / 4));
     if (!wantDrift) {
       // dirigir normal: o jeito arcade clássico (respondeu bem, é o que o jogo sempre teve)
-      vR *= Math.exp(-GRIP * dt);
+      vR *= Math.exp(-(s.oilTimer > 0 ? 0.16 : GRIP) * dt);
       const turn = TURN * s.stats.turn * Math.min(1, vF / 8);
       const before = c.yaw;
       c.yaw += c.steer * turn * dt;
@@ -173,7 +202,7 @@ function tickStep(s: State, dt: number, input: Input, rnd: () => number): void {
       // drift CLÁSSICO (o da versão antiga): o pneu solta (pouca aderência lateral), o carro gira mais
       // e escorrega de lado até o ângulo máximo; ao soltar o drift ele volta a aderir sozinho.
       classic = true;
-      vR *= Math.exp(-(DRIFT_GRIP / s.stats.drift) * dt);
+      vR *= Math.exp(-(s.oilTimer > 0 ? 0.12 : DRIFT_GRIP / s.stats.drift) * dt);
       const turn = TURN * s.stats.turn * Math.min(1, vF / 8) * DRIFT_TURN;
       const before = c.yaw;
       c.yaw += c.steer * turn * dt;
@@ -207,10 +236,12 @@ function tickStep(s: State, dt: number, input: Input, rnd: () => number): void {
   c.x += c.vx * dt;
   c.z += c.vz * dt;
 
+  // O elevador mantém a carroceria acima dos obstáculos por sete segundos.
+  if (s.powerTimers.lift > 0) { c.y = 4.2; c.vy = 0; c.air = false; c.ramp = null; }
   // vertical: ramp surface, flight and landing
   const under = rampUnder(s, c);
   const gh = under ? rampHeight(under, c.z) : 0;
-  if (!c.air) {
+  if (s.powerTimers.lift <= 0 && !c.air) {
     if (c.ramp && !under) {
       if (c.z >= c.ramp.z + RAMP_LEN / 2 - 0.05) {
         // drove off the end of the ramp: take off
@@ -228,7 +259,7 @@ function tickStep(s: State, dt: number, input: Input, rnd: () => number): void {
       c.y = gh;
       c.vy = 0;
     }
-  } else {
+  } else if (s.powerTimers.lift <= 0) {
     c.vy -= GRAVITY * dt;
     c.y += c.vy * dt;
     if (c.y <= gh && c.vy < 0) {
@@ -283,14 +314,25 @@ function tickStep(s: State, dt: number, input: Input, rnd: () => number): void {
   for (const o of s.objs) {
     if (o.hit) continue;
     const dx = Math.abs(o.x - c.x), dz = Math.abs(o.z - c.z);
+    if (o.kind === "power") {
+      if (dx < 1.25 && dz < 1.4) { o.hit = true; const type = o.power ?? "boost"; s.powerInventory[type] = Math.min(3, s.powerInventory[type] + 1); s.events.push("coin"); }
+      continue;
+    }
+    if (o.kind === "oil") {
+      if (dx < 1.8 && dz < 2.2) { const side = Math.sign(c.x - o.x || (c.vx >= 0 ? 1 : -1)); c.vx += side * 4.5; c.yawRate += side * 1.05; c.vz *= 0.97; s.oilTimer = 2.2; o.hit = true; }
+      continue;
+    }
     if (o.kind === "coin") {
-      if (dx < 1.05 && dz < 1.1 && Math.abs(c.y - 0.5) < 1.3) {
+      const magnet = s.powerTimers.magnet > 0;
+      if (magnet && dz < 15) o.x += (c.x - o.x) * Math.min(1, dt * 5);
+      if ((dx < (magnet ? 4.5 : 1.05)) && dz < (magnet ? 2.2 : 1.1) && Math.abs(c.y - 0.5) < 5) {
         o.hit = true; s.coins++; s.events.push("coin");
         if (s.noCoin) crash(s);
       }
       continue;
     }
     if (o.kind === "ramp") continue;
+    if (s.powerTimers.lift > 0 || s.powerTimers.boost > 0) continue;
     const width = o.kind === "cone" ? 1.1 : o.kind === "van" ? 1.9 : o.kind === "truck" ? 2.1 : 1.6;
     const length = o.kind === "truck" ? TRUCK_LEN / 2 + 1.1 : o.kind === "van" ? 3.5 : 2.1;
     const height = o.kind === "truck" ? TRUCK_H : o.kind === "van" ? 2.5 : o.kind === "crate" ? 1.6 : 1.1;
@@ -326,7 +368,7 @@ function tickStep(s: State, dt: number, input: Input, rnd: () => number): void {
     s.shake = Math.max(s.shake, 0.8);
     s.events.push("bump");
   }
-  if (s.damage >= MAX_DAMAGE) crash(s);
+  if (s.damage >= MAX_DAMAGE && s.powerTimers.boost <= 0) crash(s);
 
   // wreckage flying and bouncing
   for (const d of s.debris) {

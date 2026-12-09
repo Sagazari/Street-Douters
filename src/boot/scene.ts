@@ -24,7 +24,7 @@ export function createScene(canvas: HTMLCanvasElement, reduced = false): Scene {
   ];
   const streaks = Array.from({ length: 16 }, () => ({ y: rnd(), x: rnd(), len: 0.12 + rnd() * 0.3, v: 0.5 + rnd() * 1.2, a: 0.18 + rnd() * 0.4 }));
   const embers = Array.from({ length: 46 }, () => ({ x: rnd(), y: rnd(), r: 0.6 + rnd() * 1.8, v: 0.02 + rnd() * 0.06, d: rnd() * 6.28, a: 0.25 + rnd() * 0.6 }));
-  let W = 0, H = 0, dpr = 1, raf = 0, last = performance.now(), t = 0, dash = 0, energy = 0, target = 0, alive = true, hidden = false;
+  let W = 0, H = 0, dpr = 1, raf = 0, last = performance.now(), t = 0, dash = 0, energy = 0, target = 0, alive = true, hidden = false, mode: SceneMode = "intro";
 
   const resize = () => {
     const r = canvas.getBoundingClientRect(); dpr = Math.min(window.devicePixelRatio || 1, 1.75);
@@ -85,6 +85,24 @@ export function createScene(canvas: HTMLCanvasElement, reduced = false): Scene {
       ctx!.fillStyle = `rgba(255,236,200,${0.15 + z0 * 0.7})`;
       ctx!.beginPath(); ctx!.moveTo(cx - w0, y0); ctx!.lineTo(cx + w0, y0); ctx!.lineTo(cx + w1, y1); ctx!.lineTo(cx - w1, y1); ctx!.closePath(); ctx!.fill();
     }
+    // Carros flutuando em primeiro plano durante o carregamento, com câmera baixa e luz cinematográfica.
+    if (mode === "loading") {
+      const drawFloatCar = (x: number, y: number, scale: number, alpha: number, tilt: number) => {
+        ctx!.save(); ctx!.translate(x, y + Math.sin(t * 1.7 + tilt) * 7 * scale); ctx!.rotate(tilt * 0.025); ctx!.scale(scale, scale); ctx!.globalAlpha = alpha;
+        ctx!.shadowColor = "rgba(255,105,85,.55)"; ctx!.shadowBlur = 28;
+        const body = ctx!.createLinearGradient(0, -58, 0, 52); body.addColorStop(0, "#f4a0a0"); body.addColorStop(.35, "#b93643"); body.addColorStop(1, "#45131d");
+        ctx!.fillStyle = body; ctx!.beginPath(); ctx!.moveTo(-100, 28); ctx!.lineTo(-86, -8); ctx!.quadraticCurveTo(-70, -42, -40, -49); ctx!.lineTo(40, -49); ctx!.quadraticCurveTo(70, -42, 86, -8); ctx!.lineTo(100, 28); ctx!.quadraticCurveTo(103, 48, 78, 51); ctx!.lineTo(-78, 51); ctx!.quadraticCurveTo(-103, 48, -100, 28); ctx!.closePath(); ctx!.fill();
+        ctx!.shadowBlur = 0; ctx!.fillStyle = "#170e15"; ctx!.beginPath(); ctx!.moveTo(-61,-28); ctx!.quadraticCurveTo(-48,-48,-27,-48); ctx!.lineTo(27,-48); ctx!.quadraticCurveTo(48,-48,61,-28); ctx!.lineTo(47,-9); ctx!.lineTo(-47,-9); ctx!.closePath(); ctx!.fill();
+        const glass = ctx!.createLinearGradient(0,-45,0,-10); glass.addColorStop(0,"#a9c5d1"); glass.addColorStop(1,"#263b4d"); ctx!.fillStyle=glass; ctx!.beginPath(); ctx!.moveTo(-52,-28);ctx!.lineTo(-25,-43);ctx!.lineTo(25,-43);ctx!.lineTo(52,-28);ctx!.lineTo(43,-13);ctx!.lineTo(-43,-13);ctx!.closePath();ctx!.fill();
+        ctx!.fillStyle="#fff2d4"; ctx!.shadowColor="#ffd9aa"; ctx!.shadowBlur=22; ctx!.beginPath();ctx!.moveTo(-91,13);ctx!.lineTo(-55,4);ctx!.lineTo(-47,18);ctx!.lineTo(-86,26);ctx!.closePath();ctx!.fill();ctx!.beginPath();ctx!.moveTo(91,13);ctx!.lineTo(55,4);ctx!.lineTo(47,18);ctx!.lineTo(86,26);ctx!.closePath();ctx!.fill();
+        ctx!.shadowBlur=0;ctx!.fillStyle="#0e0d12";ctx!.fillRect(-38,34,76,7);ctx!.fillStyle="#f4bd70";ctx!.fillRect(-12,31,24,3);
+        ctx!.restore();
+      };
+      const bob = Math.sin(t * 1.7) * 5;
+      drawFloatCar(W * .5, H * .73 + bob, Math.min(W,H) / 520, .96, 0);
+      drawFloatCar(W * .17, H * .55, Math.min(W,H) / 980, .35, -1.5);
+      drawFloatCar(W * .84, H * .49, Math.min(W,H) / 1120, .24, 1.8);
+    }
     // riscos de velocidade
     ctx!.lineCap = "round";
     for (const s of streaks) {
@@ -116,7 +134,7 @@ export function createScene(canvas: HTMLCanvasElement, reduced = false): Scene {
   document.addEventListener("visibilitychange", vis);
   if (reduced) draw(); else raf = requestAnimationFrame(loop);
   return {
-    setMode(m) { target = m === "loading" ? 1 : 0; if (reduced) { energy = target; draw(); } },
+    setMode(m) { mode = m; target = m === "loading" ? 1 : 0; if (reduced) { energy = target; draw(); } },
     destroy() { alive = false; cancelAnimationFrame(raf); ro.disconnect(); document.removeEventListener("visibilitychange", vis); },
   };
 }

@@ -41,7 +41,7 @@ export function Lobby({ room, uid, busy, children, onStart, onLeave }: { room: R
         })}
       </div>
       <aside className="lobby-side left">{children}</aside>
-      <div className="lobby-side right">
+      <div className="lobby-side right lobby-actions-top">
         {room.ranked
           ? <p className="lobby-hint">{players.length < 2 ? "Procurando adversário da sua classe…" : "A corrida começa sozinha!"}</p>
           : isHost

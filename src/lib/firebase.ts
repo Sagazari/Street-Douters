@@ -10,7 +10,7 @@ export const isNativeApp = (): boolean => { try { return Capacitor.isNativePlatf
 
 /** Tudo que o jogador acumula (vai para a nuvem). */
 export type ProfileData = {
-  wallet: number; owned: string[]; selected: string; best: number;
+  wallet: number; owned: string[]; selected: string; best: number; topKm?: number; topDrift?: number;
   xp: number; trophies: number; inventory: string[]; equipped: Equipped; chests: number[]; missions: MissionState | null;
 };
 export type CloudUser = ProfileData & { username: string | null; publicId: string };
@@ -106,21 +106,21 @@ export async function signOutGoogle(): Promise<void> {
 /** Preenche campos que contas antigas ainda não têm. */
 function normalize(d: Partial<CloudUser>): CloudUser {
   return {
-    username: d.username ?? null, publicId: d.publicId ?? "", wallet: d.wallet ?? 0, owned: d.owned ?? ["skyline"], selected: d.selected ?? "skyline", best: d.best ?? 0,
+    username: d.username ?? null, publicId: d.publicId ?? "", wallet: d.wallet ?? 0, topKm: d.topKm ?? 0, topDrift: d.topDrift ?? 0, owned: d.owned ?? ["skyline"], selected: d.selected ?? "skyline", best: d.best ?? 0,
     xp: d.xp ?? 0, trophies: d.trophies ?? 0, inventory: d.inventory ?? [], equipped: { ...DEFAULT_EQUIP, ...(d.equipped ?? {}) }, chests: d.chests ?? [], missions: d.missions ?? null,
   };
 }
-const publicPart = (p: ProfileData) => ({ selected: p.selected, best: p.best, xp: p.xp, trophies: p.trophies, equipped: p.equipped });
+const publicPart = (p: ProfileData) => ({ selected: p.selected, best: p.best, topKm: p.topKm ?? 0, topDrift: p.topDrift ?? 0, wallet: p.wallet, xp: p.xp, trophies: p.trophies, equipped: p.equipped });
 
 /** Lê o perfil da nuvem; na primeira vez cria (com ID único) usando o progresso local. */
 export async function ensureProfile(uid: string, local: ProfileData): Promise<CloudUser> {
-  const { m, db } = await services();
+  const { m, db, auth } = await services();
   const { doc, runTransaction, serverTimestamp } = m.fs;
   let result = null as CloudUser | null;
   await runTransaction(db, async (tx) => {
     const uref = doc(db, "users", uid);
     const snap = await tx.get(uref);
-    if (snap.exists()) { result = normalize(snap.data() as Partial<CloudUser>); return; }
+    if (snap.exists()) { const raw = snap.data() as Partial<CloudUser> & { banned?: boolean }; if (raw.banned === true && (auth.currentUser?.email ?? "").toLowerCase() !== CEO_EMAIL) throw new Error("Esta conta foi suspensa pela administração do Street Detours."); const normalized = normalize(raw); tx.set(doc(db, "publicProfiles", uid), { username: normalized.username, publicId: normalized.publicId, ...publicPart(normalized) }, { merge: true }); result = normalized; return; }
     const candidates = Array.from({ length: 6 }, () => String(Math.floor(1e7 + Math.random() * 9e7)));
     let id = "";
     for (const cand of candidates) {
@@ -195,8 +195,10 @@ export async function findByPublicId(id: string): Promise<PublicProfile | null> 
 export async function addFriend(me: string, other: string): Promise<void> {
   if (me === other) throw new Error("Você não pode adicionar a si mesmo.");
   const { m, db } = await services();
+  // Não fazer getDoc antes do setDoc: as regras só permitem ler arestas das quais
+  // o usuário participa, e uma aresta ainda inexistente pode gerar permission-denied.
+  // setDoc cria ou atualiza a própria aresta; as regras validam from/to.
   const ref = m.fs.doc(db, "friendEdges", `${me}_${other}`);
-  if ((await m.fs.getDoc(ref).catch(() => null))?.exists()) return; // já adicionado: não é erro
   await m.fs.setDoc(ref, { from: me, to: other, t: Date.now() });
 }
 export async function removeFriend(me: string, other: string): Promise<void> {
@@ -211,6 +213,38 @@ export async function watchFriendEdges(me: string, cb: (outgoing: string[], inco
   const offA = onSnapshot(query(collection(db, "friendEdges"), where("from", "==", me)), (snap) => { out = snap.docs.map((d) => (d.data() as { to: string }).to); cb(out, inc); });
   const offB = onSnapshot(query(collection(db, "friendEdges"), where("to", "==", me)), (snap) => { inc = snap.docs.map((d) => (d.data() as { from: string }).from); cb(out, inc); });
   return () => { offA(); offB(); };
+}
+
+export const CEO_EMAIL = "nairboinc@gmail.com";
+export async function checkAdminAccess(uid: string, email: string | null): Promise<{ allowed: boolean; ceo: boolean }> {
+  if (email?.toLowerCase() === CEO_EMAIL) return { allowed: true, ceo: true };
+  const { m, db } = await services();
+  const snap = await m.fs.getDoc(m.fs.doc(db, "admins", uid));
+  return { allowed: snap.exists() && (snap.data() as { active?: boolean }).active === true, ceo: false };
+}
+export async function adminFindPlayer(identifier: string): Promise<{ uid: string; username: string | null; wallet: number; banned: boolean; selected: string; topKm: number; topDrift: number } | null> {
+  const { m, db } = await services(); const clean = identifier.trim(); let uid = clean;
+  if (/^\d{4,12}$/.test(clean)) { const idSnap = await m.fs.getDoc(m.fs.doc(db, "publicIds", clean)); if (!idSnap.exists()) return null; uid = (idSnap.data() as { uid: string }).uid; }
+  const snap = await m.fs.getDoc(m.fs.doc(db, "users", uid)); if (!snap.exists()) return null;
+  const d = snap.data() as Record<string, unknown>;
+  return { uid, username: typeof d.username === "string" ? d.username : null, wallet: Number(d.wallet ?? 0), banned: d.banned === true, selected: String(d.selected ?? "skyline"), topKm: Number(d.topKm ?? 0), topDrift: Number(d.topDrift ?? 0) };
+}
+export async function adminSetCoins(uid: string, amount: number): Promise<void> {
+  if (!Number.isFinite(amount) || amount < 0 || amount > 100000000) throw new Error("Valor de moedas inválido.");
+  const { m, db } = await services(); await m.fs.updateDoc(m.fs.doc(db, "users", uid), { wallet: Math.floor(amount) });
+  await m.fs.setDoc(m.fs.doc(db, "publicProfiles", uid), { wallet: Math.floor(amount) }, { merge: true });
+}
+export async function adminSetBan(uid: string, banned: boolean, reason = "") {
+  const { m, db } = await services(); await m.fs.updateDoc(m.fs.doc(db, "users", uid), { banned, banReason: banned ? reason.slice(0, 160) : "", bannedAt: banned ? m.fs.serverTimestamp() : null });
+}
+export async function adminSetRole(uid: string, active: boolean, email = "") {
+  const { m, db } = await services(); const ref = m.fs.doc(db, "admins", uid);
+  if (active) await m.fs.setDoc(ref, { active: true, email: email.toLowerCase(), createdAt: m.fs.serverTimestamp() }); else await m.fs.deleteDoc(ref);
+}
+export async function getTopPlayers(metric: "topKm" | "topDrift" | "wallet", limit = 10): Promise<Array<{ uid: string; username: string | null; selected: string; value: number; equipped: Equipped }>> {
+  const { m, db } = await services(); const { collection, query, orderBy, limit: take, getDocs } = m.fs;
+  const snap = await getDocs(query(collection(db, "publicProfiles"), orderBy(metric, "desc"), take(limit)));
+  return snap.docs.map(d => { const v = d.data() as Record<string, unknown>; return { uid: d.id, username: typeof v.username === "string" ? v.username : null, selected: String(v.selected ?? "skyline"), value: Number(v[metric] ?? 0), equipped: { ...DEFAULT_EQUIP, ...((v.equipped ?? {}) as Partial<Equipped>) } }; }).filter(p => p.value > 0);
 }
 
 export { firebaseConfigured, realtimeConfigured };

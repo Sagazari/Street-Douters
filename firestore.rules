@@ -2,64 +2,52 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() { return request.auth != null; }
+    function isCEO() { return signedIn() && request.auth.token.email == "nairboinc@gmail.com"; }
+    function isAdmin() { return isCEO() || (signedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)) && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.active == true); }
+    function activePlayer() { return signedIn() && (!exists(/databases/$(database)/documents/users/$(request.auth.uid)) || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('banned', false) != true); }
     function validName(n) { return n == null || (n is string && n.size() >= 3 && n.size() <= 16); }
 
-    // Dados privados do jogador (moedas, XP, itens...). Jogo casual: o app grava, mas com limites por salvamento.
+    match /admins/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow create, update, delete: if isCEO();
+    }
     match /users/{uid} {
-      allow read: if signedIn() && request.auth.uid == uid;
-      allow create: if signedIn() && request.auth.uid == uid
-        && validName(request.resource.data.username)
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow create: if signedIn() && request.auth.uid == uid && validName(request.resource.data.username)
         && request.resource.data.wallet is number && request.resource.data.wallet >= 0;
-      allow update: if signedIn() && request.auth.uid == uid
+      allow update: if isAdmin() || (signedIn() && request.auth.uid == uid
         && request.resource.data.get('publicId', null) == resource.data.get('publicId', null)
+        && resource.data.get('banned', false) != true
+        && request.resource.data.get('banned', false) == resource.data.get('banned', false)
         && validName(request.resource.data.username)
         && request.resource.data.wallet is number && request.resource.data.wallet >= 0
         && request.resource.data.wallet - resource.data.wallet <= 50000
         && request.resource.data.get('xp', 0) >= resource.data.get('xp', 0)
         && request.resource.data.get('xp', 0) - resource.data.get('xp', 0) <= 20000
         && request.resource.data.get('trophies', 0) - resource.data.get('trophies', 0) <= 40
-        // trocar de nome (já tendo um) custa 500 moedas
-        && (request.resource.data.username == resource.data.username
-            || resource.data.username == null
-            || request.resource.data.wallet <= resource.data.wallet - 500);
+        && (request.resource.data.username == resource.data.username || resource.data.username == null || request.resource.data.wallet <= resource.data.wallet - 500));
     }
-    // Dados públicos: nome, ID, carro, XP, troféus e itens equipados
     match /publicProfiles/{uid} {
       allow read: if signedIn();
-      allow write: if signedIn() && request.auth.uid == uid;
+      allow write: if signedIn() && (request.auth.uid == uid || isAdmin());
     }
-    // ID -> uid (buscar jogadores / amigos)
     match /publicIds/{id} {
       allow read: if signedIn();
       allow create: if signedIn() && request.resource.data.uid == request.auth.uid;
       allow update, delete: if false;
     }
-    // Amizades: cada jogador só cria/apaga a própria "aresta" (eu -> você). Ser amigo = as duas existem.
     match /friendEdges/{edge} {
-      allow read: if signedIn() && (resource.data.from == request.auth.uid || resource.data.to == request.auth.uid);
-      allow create: if signedIn() && request.resource.data.from == request.auth.uid
-        && edge == request.resource.data.from + '_' + request.resource.data.to;
-      allow delete: if signedIn() && resource.data.from == request.auth.uid;
-      // re-adicionar quem já foi adicionado é permitido (só atualiza o horário), sem mudar de/para
-      allow update: if signedIn() && resource.data.from == request.auth.uid
-        && request.resource.data.from == resource.data.from && request.resource.data.to == resource.data.to;
+      allow read: if activePlayer() && (resource.data.from == request.auth.uid || resource.data.to == request.auth.uid);
+      allow create: if activePlayer() && request.resource.data.from == request.auth.uid && request.resource.data.to is string && request.resource.data.to != request.auth.uid && edge == request.resource.data.from + '_' + request.resource.data.to;
+      allow update: if activePlayer() && resource.data.from == request.auth.uid && request.resource.data.from == resource.data.from && request.resource.data.to == resource.data.to;
+      allow delete: if activePlayer() && resource.data.from == request.auth.uid;
     }
-    // Salas e partidas
     match /rooms/{code} {
-      allow read: if signedIn();
-      allow create: if signedIn() && request.resource.data.hostUid == request.auth.uid
-        && request.resource.data.players.keys().hasOnly([request.auth.uid]);
-      allow update, delete: if signedIn();
-      // usado só se o Realtime Database NÃO estiver configurado
-      match /live/{uid} {
-        allow read: if signedIn();
-        allow write: if signedIn() && request.auth.uid == uid;
-      }
+      allow read: if activePlayer();
+      allow create: if activePlayer() && request.resource.data.hostUid == request.auth.uid && request.resource.data.players.keys().hasOnly([request.auth.uid]);
+      allow update, delete: if activePlayer();
+      match /live/{uid} { allow read: if activePlayer(); allow write: if activePlayer() && request.auth.uid == uid; }
     }
-    // Fila da ranqueada: cada jogador só escreve no próprio documento
-    match /queue/{uid} {
-      allow read: if signedIn();
-      allow create, update, delete: if signedIn() && request.auth.uid == uid;
-    }
+    match /queue/{uid} { allow read: if activePlayer(); allow create, update, delete: if activePlayer() && request.auth.uid == uid; }
   }
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { COIN_SPACING, ROAD_HALF, CAR_W, MAX_JUMPS, RAMP_ANGLE, TRUCK_SPEED, initial, jump, slipOf, step } from "../game/engine";
+import { COIN_SPACING, ROAD_HALF, CAR_W, MAX_JUMPS, RAMP_ANGLE, TRUCK_SPEED, activatePower, initial, jump, slipOf, step } from "../game/engine";
 import { CARS, carById } from "../game/cars";
 import { controlFor, steeringOf } from "../game/input";
 
@@ -11,6 +11,36 @@ const run = (drift: boolean) => {
 };
 
 describe("car physics", () => {
+
+  it("accelerator increases speed and brake reduces the target", () => {
+    const gas = initial(); gas.nextRow = 1e9;
+    const coast = initial(); coast.nextRow = 1e9;
+    for (let i = 0; i < 120; i++) { step(gas, 1 / 60, { steer: 0, drift: false, accelerate: true }); step(coast, 1 / 60, { steer: 0, drift: false, accelerate: false }); }
+    expect(gas.car.vz).toBeGreaterThan(coast.car.vz + 5);
+    const before = gas.target;
+    for (let i = 0; i < 30; i++) step(gas, 1 / 60, { steer: 0, drift: false, accelerate: false, brake: true });
+    expect(gas.target).toBeLessThan(before);
+  });
+  it("oil puddles make the car slide for a short time", () => {
+    const s = initial(); s.nextRow = 1e9;
+    s.objs.push({ kind: "oil", power: "oil", x: 0, z: 3, hit: false });
+    for (let i = 0; i < 40 && s.oilTimer === 0; i++) step(s, 1 / 60, { steer: 0, drift: false, accelerate: true });
+    expect(s.oilTimer).toBeGreaterThan(1.5);
+    expect(s.objs[0]?.hit).toBe(true);
+    for (let i = 0; i < 150; i++) step(s, 1 / 60, { steer: 0, drift: false, accelerate: true });
+    expect(s.oilTimer).toBe(0);
+  });
+
+  it("power-ups are consumed and apply their timed effects", () => {
+    const s = initial(); s.nextRow = 1e9;
+    s.powerInventory = { lift: 1, boost: 1, oil: 1, magnet: 1 };
+    expect(activatePower(s, "lift")).toBe(true); expect(s.powerTimers.lift).toBe(7); expect(s.car.y).toBeGreaterThan(4);
+    expect(activatePower(s, "boost")).toBe(true); expect(s.powerTimers.boost).toBe(3); expect(s.target).toBeGreaterThan(s.stats.maxSpeed);
+    expect(activatePower(s, "magnet")).toBe(true); expect(s.powerTimers.magnet).toBe(8);
+    expect(activatePower(s, "oil")).toBe(true); expect(s.objs.some(o => o.kind === "oil")).toBe(true);
+    expect(s.powerInventory).toEqual({ lift: 0, boost: 0, oil: 0, magnet: 0 });
+  });
+
   it("drifting slides sideways much more than normal steering", () => {
     const maxSlip = (drift: boolean) => {
       const c = initial(); c.nextRow = 1e9; let m = 0;
@@ -92,12 +122,12 @@ describe('Street Detours controls and jumps', () => {
     jump(s);for(let i=0;i<40;i++)step(s,1/60,{steer:0,drift:false});
     expect(s.over).toBe(false);expect(s.car.z).toBeGreaterThan(10);
   });
-  it('coins are spaced at least fourteen meters apart in each lane',()=>{
-    expect(COIN_SPACING).toBe(14);
+  it('coins are spaced ten meters apart in each lane',()=>{
+    expect(COIN_SPACING).toBe(10);
     const s=initial();step(s,1/60,{steer:0,drift:false},()=>0.1);
     const coins=s.objs.filter(o=>o.kind==='coin').sort((a,b)=>a.z-b.z);
     expect(coins.length).toBeGreaterThan(3);
-    for(let i=1;i<coins.length;i++){const a=coins[i-1],b=coins[i];if(a&&b)expect(b.z-a.z).toBeGreaterThanOrEqual(14);}
+    for(let i=1;i<coins.length;i++){const a=coins[i-1],b=coins[i];if(a&&b)expect(b.z-a.z).toBeGreaterThanOrEqual(10);}
   });
   it('wider road keeps the entire car within fifteen meters',()=>{
     expect(ROAD_HALF*2).toBe(15);

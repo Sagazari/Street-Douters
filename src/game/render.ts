@@ -42,6 +42,7 @@ function polygon(c: CanvasRenderingContext2D, cam: Camera, vertices: readonly V[
 }
 function faces(c: CanvasRenderingContext2D, cam: Camera, list: Face[]) {
   const depth = (f: Face) => f.points.reduce((n, v) => n + v[2], 0) / f.points.length;
+  // Painter's algorithm: surfaces distantes primeiro e carroceria próxima por último.
   list.sort((a, b) => depth(b) - depth(a));
   list.forEach(f => polygon(c, cam, f.points, f.color));
 }
@@ -154,7 +155,7 @@ function drawCar(c: CanvasRenderingContext2D, cam: Camera, s: State, p: Palette,
     const a = sections[i], b = sections[i + 1];
     if (!a || !b) continue;
     shell.push({ points: [at(-a[1], a[2], a[0]), at(a[1], a[2], a[0]), at(b[1], b[2], b[0]), at(-b[1], b[2], b[0])], color: i === 2 ? hoodColor : LIGHT });
-    for (const sign of [-1, 1]) shell.push({ points: [at(sign * a[1], 0.34, a[0]), at(sign * b[1], 0.34, b[0]), at(sign * b[1], b[2], b[0]), at(sign * a[1], a[2], a[0])], color: sign === farSide ? DARK : BODY });
+    for (const sign of [-1, 1]) if (sign !== farSide) shell.push({ points: [at(sign * a[1], 0.34, a[0]), at(sign * b[1], 0.34, b[0]), at(sign * b[1], b[2], b[0]), at(sign * a[1], a[2], a[0])], color: BODY });
   }
   shell.push({ points: [at(-hw * 0.94, 0.34, -hl), at(hw * 0.94, 0.34, -hl), at(hw * 0.94, 0.66, -hl), at(-hw * 0.94, 0.66, -hl)], color: BODY });
   shell.push({ points: [at(-hw * 0.92, 0.34, hl), at(hw * 0.92, 0.34, hl), at(hw * 0.92, hood, hl), at(-hw * 0.92, hood, hl)], color: DARK });
@@ -180,7 +181,7 @@ function drawCar(c: CanvasRenderingContext2D, cam: Camera, s: State, p: Palette,
     { points: [at(-rw, belt, rearBase), at(rw, belt, rearBase), at(rr, roofH, roofRear), at(-rr, roofH, roofRear)], color: p.glass },
     { points: [at(-rr, roofH, roofRear), at(rr, roofH, roofRear), at(rr, roofH, roofFront), at(-rr, roofH, roofFront)], color: roofColor },
     { points: [at(-rr, roofH, roofFront), at(rr, roofH, roofFront), at(rw, belt, frontBase), at(-rw, belt, frontBase)], color: p.glass },
-    ...[-1, 1].map((sign) => ({ points: [at(sign * rw, belt, rearBase + 0.02), at(sign * rr, roofH - 0.02, roofRear), at(sign * rr, roofH - 0.02, roofFront), at(sign * rw, belt, frontBase - 0.08)], color: sign === farSide ? '#101a24' : p.glass })),
+    ...[-1, 1].filter((sign) => sign !== farSide).map((sign) => ({ points: [at(sign * rw, belt, rearBase + 0.02), at(sign * rr, roofH - 0.02, roofRear), at(sign * rr, roofH - 0.02, roofFront), at(sign * rw, belt, frontBase - 0.08)], color: p.glass })),
   ];
   faces(c, cam, glassFaces);
   // window glare + pillars + third brake light
@@ -295,10 +296,19 @@ function drawCar(c: CanvasRenderingContext2D, cam: Camera, s: State, p: Palette,
 function obstacle(c: CanvasRenderingContext2D,cam:Camera,o:Obj,p:Palette,time:number) {
   if(o.kind==='coin') {
     const q=project(cam,[o.x,1.1+Math.sin(time*3+o.z)*0.1,o.z]);if(!q)return;
-    const r=cam.f/q.d*0.38,ratio=0.65+Math.sin(time*2+o.z)*0.2;
+    const r=cam.f/q.d*0.68,ratio=0.72+Math.sin(time*2+o.z)*0.16;
     c.fillStyle=p.coin;c.strokeStyle=p.coinEdge;c.lineWidth=Math.max(1,r*0.14);
     c.beginPath();c.ellipse(q.x,q.y,r*ratio,r,0,0,Math.PI*2);c.fill();c.stroke();
     c.fillStyle=p.coinEdge;c.textAlign='center';c.font=`bold ${r*1.2}px sans-serif`;c.fillText('$',q.x,q.y+r*0.4);return;
+  }
+  if(o.kind==='power') {
+    const q=project(cam,[o.x,1.35+Math.sin(time*4+o.z)*0.12,o.z]);if(!q)return;
+    const r=Math.max(7,cam.f/q.d*0.62);const colors:Record<string,string>={lift:'#b56cff',boost:'#ff6a32',oil:'#e5b93d',magnet:'#39c9ff'};
+    const color=colors[o.power??'boost']??'#ffffff';c.save();c.shadowColor=color;c.shadowBlur=r*0.9;c.fillStyle=color;c.beginPath();c.arc(q.x,q.y,r,0,Math.PI*2);c.fill();c.shadowBlur=0;c.fillStyle='#10131a';c.textAlign='center';c.textBaseline='middle';c.font=`900 ${r*1.05}px sans-serif`;c.fillText(({lift:'↑',boost:'⚡',oil:'●',magnet:'M'} as Record<string,string>)[o.power??'boost']??'?',q.x,q.y);c.restore();return;
+  }
+  if(o.kind==='oil') {
+polygon(c,cam,[[o.x-1.55,0.025,o.z-2.0],[o.x+1.55,0.025,o.z-2.0],[o.x+1.55,0.025,o.z+2.0],[o.x-1.55,0.025,o.z+2.0]],'rgba(12,16,23,0.9)');
+    polygon(c,cam,[[o.x-0.9,0.035,o.z-1.45],[o.x+0.8,0.035,o.z-1.2],[o.x+1.05,0.035,o.z+1.2],[o.x-1.1,0.035,o.z+1.4]],'rgba(89,105,128,0.3)');return;
   }
   if(o.kind==='ramp') {
     const z0=o.z-RAMP_LEN/2,z1=o.z+RAMP_LEN/2,x0=o.x-1.5,x1=o.x+1.5;
@@ -458,12 +468,12 @@ export type ShowCar = { look: Look; empty?: boolean };
 /** Vitrine: carros lado a lado, cada um centralizado na sua coluna (lobby estilo squad, perfil, garagem). */
 export function drawShowcase(c: CanvasRenderingContext2D, w: number, h: number, p: Palette, t: number, cars: ShowCar[], cols = cars.length, spin = 0) {
   const bg = c.createLinearGradient(0, 0, 0, h);
-  bg.addColorStop(0, '#0b0f1e'); bg.addColorStop(0.55, '#1a2140'); bg.addColorStop(1, '#0a0c14');
+  bg.addColorStop(0, '#3a171d'); bg.addColorStop(0.55, '#511f27'); bg.addColorStop(1, '#210d12');
   c.fillStyle = bg; c.fillRect(0, 0, w, h);
   // luzes de fundo
   for (let i = 0; i < 6; i++) {
     const g = c.createRadialGradient(w * (0.1 + i * 0.16), h * 0.25, 0, w * (0.1 + i * 0.16), h * 0.25, h * 0.35);
-    g.addColorStop(0, i % 2 ? 'rgba(255,200,60,0.18)' : 'rgba(80,160,255,0.16)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+    g.addColorStop(0, i % 2 ? 'rgba(255,180,145,0.14)' : 'rgba(255,225,205,0.09)'); g.addColorStop(1, 'rgba(0,0,0,0)');
     c.fillStyle = g; c.fillRect(0, 0, w, h);
   }
   const camZ = -12, camY = 2.2;
@@ -472,9 +482,9 @@ export function drawShowcase(c: CanvasRenderingContext2D, w: number, h: number, 
   const cam: Camera = { x: 0, y: camY, z: camZ, f, horizon, w, h };
   // piso brilhante
   const floor = c.createLinearGradient(0, horizon, 0, h);
-  floor.addColorStop(0, '#171c33'); floor.addColorStop(1, '#0b0d18');
+  floor.addColorStop(0, '#35151b'); floor.addColorStop(1, '#190b0f');
   c.fillStyle = floor; c.fillRect(0, horizon, w, h - horizon);
-  for (let i = -8; i <= 8; i++) polygon(c, cam, [[i * 3 - 0.02, 0, camZ + 1], [i * 3 + 0.02, 0, camZ + 1], [i * 3 + 0.02, 0, 60], [i * 3 - 0.02, 0, 60]], 'rgba(120,150,255,0.14)');
+  for (let i = -8; i <= 8; i++) polygon(c, cam, [[i * 3 - 0.02, 0, camZ + 1], [i * 3 + 0.02, 0, camZ + 1], [i * 3 + 0.02, 0, 60], [i * 3 - 0.02, 0, 60]], 'rgba(255,190,170,0.10)');
   const st = initial();
   st.time = t;
   const d = 0 - camZ;
@@ -488,7 +498,7 @@ export function drawShowcase(c: CanvasRenderingContext2D, w: number, h: number, 
     }
     if (sc.empty) return;
     const sim = initial(); sim.time = t;
-    sim.car.x = x; sim.car.z = 0; const yaw = 2.55 + spin + Math.sin(t * 0.7 + i) * 0.04; // começa de frente, em 3/4; o dedo gira o carro
+    sim.car.x = x; sim.car.z = 0; const yaw = 2.78 + spin + Math.sin(t * 0.45 + i) * 0.025; // começa de frente, em 3/4; o dedo gira o carro
     sim.car.yaw = yaw; sim.car.vz = 12;
     sim.drifting = sc.look.effect !== null && Math.sin(t * 1.3 + i) > 0.2;
     drawCar(c, cam, sim, p, carById(sc.look.car), true, sc.look);

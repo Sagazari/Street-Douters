@@ -1,8 +1,10 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { ArrowLeft, ArrowRight, ArrowUp, ChevronsUp, Play, Pause, RotateCcw, Maximize, Minimize, Trophy, Coins, Flag, ChevronRight, X, Volume2, VolumeX, Warehouse, User, Users, Swords, Target, Gift, UserCircle } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ArrowUp, ChevronsUp, Play, Pause, RotateCcw, Maximize, Minimize, Trophy, Coins, Flag, ChevronRight, X, Volume2, VolumeX, Warehouse, User, Users, Swords, Target, Gift, UserCircle, Zap, Magnet, Droplets, ArrowUpFromLine, Gauge, ArrowDown, ShieldCheck, ChartNoAxesCombined } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { AccountPanel } from '../components/AccountPanel';
+import { AdminPanel } from '../components/AdminPanel';
+import { TopsPanel } from '../components/TopsPanel';
 import { Boot } from '../components/Boot';
 import { FriendsPanel as FriendsPanelAlias } from '../components/Friends';
 import { Garage } from '../components/Garage';
@@ -11,17 +13,17 @@ import { Online } from '../components/Online';
 import { ProfileModal } from '../components/Profile';
 import { RankBadge } from '../components/RankBadge';
 import { Showcase } from '../components/Showcase';
-import { ChestModal, PromoModal } from '../components/Rewards';
+import { ChestModal, ChestShopModal, PromoModal } from '../components/Rewards';
 import { GameAudio } from '../game/audio';
 import { CARS, carById } from '../game/cars';
 import type { Look } from '../game/cosmetics';
-import { initial, jump, score, speedOf, step, type State } from '../game/engine';
+import { activatePower, initial, jump, score, speedOf, step, type PowerType, type State } from '../game/engine';
 import { controlFor, steeringOf, type Held } from '../game/input';
 import { ROW_SPACING, WIN_BONUS, type Room, type Scenery } from '../game/match';
 import { readPalette } from '../game/palette';
 import { missionDone, rankOf } from '../game/progress';
 import { draw, sceneryPalette, type Palette } from '../game/render';
-import type { PublicProfile } from '../lib/firebase';
+import { checkAdminAccess, type PublicProfile } from '../lib/firebase';
 import { MatchRunner, type BoardRow } from '../lib/matchRunner';
 import { leaveRoom } from '../lib/rooms';
 import { enterLandscape, leaveLandscape } from '../lib/screen';
@@ -37,9 +39,9 @@ export const Route = createFileRoute('/')({
   ]}), component:Game,
 });
 type Phase='menu'|'play'|'pause'|'over';
-type Panel='none'|'garage'|'account'|'online'|'missions'|'friends'|'profile';
-type Hud={score:number;coins:number;speed:number;drift:number;distance:number;jumps:number;damage:number};
-const emptyHud:Hud={score:0,coins:0,speed:65,drift:0,distance:0,jumps:0,damage:0};
+type Panel='none'|'garage'|'account'|'online'|'missions'|'friends'|'profile'|'tops'|'admin';
+type Hud={score:number;coins:number;speed:number;drift:number;distance:number;jumps:number;damage:number;powers:Record<PowerType,number>;timers:{lift:number;boost:number;magnet:number}};
+const emptyHud:Hud={score:0,coins:0,speed:65,drift:0,distance:0,jumps:0,damage:0,powers:{lift:0,boost:0,oil:0,magnet:0},timers:{lift:0,boost:0,magnet:0}};
 type MatchEnd={won:boolean;winnerName:string;ranked:boolean;room:Room};
 type DebugGame={state:State;start:()=>void;jump:()=>void;sim:(seconds:number,held?:Partial<Held>)=>void};
 declare global { interface Window { __game?:DebugGame } }
@@ -53,7 +55,7 @@ function Rail({icon,label,onClick,badge,accent}:{icon:React.ReactNode;label:stri
 function Game() {
   const canvas=useRef<HTMLCanvasElement>(null),stage=useRef<HTMLElement>(null);
   const app=useSyncExternalStore(subscribe,getState,getServerState);
-  const state=useRef<State>(initial()),keys=useRef<Held>({left:false,right:false,drift:false});
+  const state=useRef<State>(initial()),keys=useRef<Held>({left:false,right:false,drift:false,accelerate:false,brake:false});
   const phaseRef=useRef<Phase>('menu'),panelRef=useRef<Panel>('none'),audio=useRef<GameAudio|null>(null);
   const viewRef=useRef<Look>({car:'skyline',skin:null,wheels:null,effect:null}),liftRef=useRef(0),appRef=useRef(app);
   const matchRef=useRef<MatchRunner|null>(null),sceneryRef=useRef<Scenery>('day'),runStats=useRef(newRun());
@@ -61,12 +63,13 @@ function Game() {
   const [phase,setPhase]=useState<Phase>('menu'),[hud,setHud]=useState<Hud>(emptyHud);
   const [noCoin,setNoCoin]=useState(false),[full,setFull]=useState(false),[help,setHelp]=useState(false),[ready,setReady]=useState(false);
   const [panel,setPanelState]=useState<Panel>('none'),[previewLook,setPreviewLook]=useState<Look>({car:'skyline',skin:null,wheels:null,effect:null}),[muted,setMuted]=useState(false);
-  const [booted,setBooted]=useState(false),[showChest,setShowChest]=useState(false),[profileOf,setProfileOf]=useState<PublicProfile|null>(null);
+  const [booted,setBooted]=useState(false),[showChest,setShowChest]=useState(false),[showChestShop,setShowChestShop]=useState(false),[profileOf,setProfileOf]=useState<PublicProfile|null>(null),[adminAllowed,setAdminAllowed]=useState(false);
   const [returnCode,setReturnCode]=useState<string|null>(null),[rankedFlag,setRankedFlag]=useState(false),[onlineKey,setOnlineKey]=useState(0);
   const car=carById(app.selected);
   const equippedLook:Look={car:app.selected,skin:app.equipped.skin,wheels:app.equipped.wheels,effect:app.equipped.effect};
   const inGarage=phase==='menu'&&panel==='garage';
   appRef.current=app;
+  useEffect(()=>{let live=true;if(app.uid)void checkAdminAccess(app.uid,app.email).then(v=>{if(live)setAdminAllowed(v.allowed);}).catch(()=>{if(live)setAdminAllowed(false);});else setAdminAllowed(false);return()=>{live=false;};},[app.uid,app.email]);
   viewRef.current=inGarage?previewLook:equippedLook;
   liftRef.current=0;
   const rk=rankOf(app.xp);
@@ -76,8 +79,8 @@ function Game() {
     if(p==='garage')setPreviewLook({car:appRef.current.selected,skin:appRef.current.equipped.skin,wheels:appRef.current.equipped.wheels,effect:appRef.current.equipped.effect});
   }
   function getAudio(){if(!audio.current)audio.current=new GameAudio();return audio.current;}
-  function changePhase(value:Phase) {phaseRef.current=value;setPhase(value);keys.current={left:false,right:false,drift:false};}
-  function updateHud() {const s=state.current;setHud({score:score(s),coins:s.coins,speed:Math.round(speedOf(s.car)*3.6),drift:Math.floor(s.driftCombo*3),distance:Math.floor(s.car.z),jumps:s.jumps,damage:Math.round(s.damage)});}
+  function changePhase(value:Phase) {phaseRef.current=value;setPhase(value);keys.current={left:false,right:false,drift:false,accelerate:false,brake:false};}
+  function updateHud() {const s=state.current;setHud({score:score(s),coins:s.coins,speed:Math.round(speedOf(s.car)*3.6),drift:Math.floor(s.driftCombo*3),distance:Math.floor(s.car.z),jumps:s.jumps,damage:Math.round(s.damage),powers:{...s.powerInventory},timers:{...s.powerTimers}});}
   const runResult=():RunStats=>{const s=state.current;return{coins:s.coins,score:score(s),distance:s.car.z,driftPts:s.driftPts,ramps:runStats.current.ramps,smash:runStats.current.smash};};
   function start() {
     matchRef.current=null;sceneryRef.current='day';setMatch(null);setMatchEnd(null);runStats.current=newRun();
@@ -119,11 +122,27 @@ function Game() {
   }
   function closeOnline() { setPanel('none'); if(!matchRef.current)void leaveLandscape(); }
   function leap() {if(phaseRef.current==='play'){jump(state.current);updateHud();}}
+  function usePower(type:PowerType) {if(phaseRef.current==='play'&&activatePower(state.current,type))updateHud();}
   function finish() {
     finishRun(runResult());
     updateHud();changePhase('over');
   }
   useEffect(()=>{initStore();setMuted(getAudio().muted);return()=>{audio.current?.stop();};},[]);
+  // Efeito global de clique: usa o sample enviado, inclusive nos controles de toque da corrida.
+  useEffect(()=>{
+    const source=new Audio('/sounds/button-click.mp3');source.preload='auto';
+    const play=(target:EventTarget|null)=>{
+      if(muted||!(target instanceof Element))return;
+      const control=target.closest('button,a,[role=button]');
+      if(!control||control.getAttribute('aria-disabled')==='true'||(control instanceof HTMLButtonElement&&control.disabled)||control.hasAttribute('data-silent-click'))return;
+      const clip=source.cloneNode(true) as HTMLAudioElement;clip.volume=0.46;
+      void clip.play().catch(()=>undefined);
+    };
+    const pointer=(event:PointerEvent)=>{if(event.button===0)play(event.target);};
+    const keyboard=(event:MouseEvent)=>{if(event.detail===0)play(event.target);};
+    document.addEventListener('pointerdown',pointer,true);document.addEventListener('click',keyboard,true);
+    return()=>{document.removeEventListener('pointerdown',pointer,true);document.removeEventListener('click',keyboard,true);source.pause();};
+  },[muted]);
   useEffect(()=>{
     const down=(e:KeyboardEvent)=>{
       if(typing(e.target))return;
@@ -133,7 +152,7 @@ function Game() {
       else if(e.code==='Escape'||e.code==='KeyP'){if(panelRef.current!=='none'&&panelRef.current!=='online'){setPanel('none');return;}if(matchRef.current)return;if(phaseRef.current==='play')changePhase('pause');else if(phaseRef.current==='pause')changePhase('play');}
     };
     const up=(e:KeyboardEvent)=>{const control=controlFor(e.code);if(control&&control!=='jump')keys.current[control]=false;};
-    const blur=()=>{keys.current={left:false,right:false,drift:false};if(phaseRef.current==='play'&&!matchRef.current)changePhase('pause');};
+    const blur=()=>{keys.current={left:false,right:false,drift:false,accelerate:false,brake:false};if(phaseRef.current==='play'&&!matchRef.current)changePhase('pause');};
     const visibility=()=>{if(document.hidden)blur();};
     window.addEventListener('keydown',down);window.addEventListener('keyup',up);window.addEventListener('blur',blur);document.addEventListener('visibilitychange',visibility);
     return()=>{window.removeEventListener('keydown',down);window.removeEventListener('keyup',up);window.removeEventListener('blur',blur);document.removeEventListener('visibilitychange',visibility);};
@@ -146,7 +165,7 @@ function Game() {
     let width=0,height=0,raf=0,last=performance.now(),acc=0;
     const resize=()=>{const rect=el.getBoundingClientRect();width=rect.width;height=rect.height;const dpr=Math.min(window.devicePixelRatio||1,2);el.width=Math.round(width*dpr);el.height=Math.round(height*dpr);c.setTransform(dpr,0,0,dpr,0,0);};
     const observer=new ResizeObserver(resize);observer.observe(el);resize();
-    const advance=(dt:number,held:Held)=>{step(state.current,dt,{steer:steeringOf(held),drift:held.drift},matchRef.current?.rng??Math.random);};
+    const advance=(dt:number,held:Held)=>{step(state.current,dt,{steer:steeringOf(held),drift:held.drift,accelerate:held.accelerate,brake:held.brake},matchRef.current?.rng??Math.random);};
     const loop=(t:number)=>{
       const dt=Math.min((t-last)/1000,0.05);last=t;
       const s=state.current,sound=audio.current;
@@ -156,14 +175,14 @@ function Game() {
       if(phaseRef.current==='play'&&go){advance(dt,keys.current);acc+=dt;if(acc>0.08){updateHud();if(runner)setBoard(runner.board());acc=0;}}
       if(runner&&phaseRef.current==='play'&&go){runner.tick(s,appRef.current.username??'Jogador',appRef.current.selected,now);if(s.over)setFallen(true);}
       for(const ev of s.events){if(ev==='launch')runStats.current.ramps++;if(ev==='smash'||ev==='bump')runStats.current.smash++;sound?.handle(ev);}
-      if(sound)sound.update(speedOf(s.car)/s.stats.maxSpeed,s.drifting,s.car.air,phaseRef.current==='play'&&!s.over,appRef.current.selected);
+      if(sound)sound.update(speedOf(s.car)/s.stats.maxSpeed,keys.current.accelerate,s.drifting,s.car.air,phaseRef.current==='play'&&!s.over,s.powerTimers.boost>0,appRef.current.selected==='skyline');
       s.events.length=0;
       if(phaseRef.current==='play'&&s.over&&!runner)finish();
-      draw(c,s,width,height,paletteFor(sceneryRef.current),phaseRef.current==='menu',viewRef.current,liftRef.current,runner?runner.ghosts(now):[]);
+      if(phaseRef.current!=='menu'||panelRef.current==='online') draw(c,s,width,height,paletteFor(sceneryRef.current),phaseRef.current==='menu',viewRef.current,liftRef.current,runner?runner.ghosts(now):[]);
       if(!el.dataset['sceneReady']){el.dataset['sceneReady']='true';setReady(true);}
       raf=requestAnimationFrame(loop);
     };raf=requestAnimationFrame(loop);
-    if(import.meta.env.DEV)window.__game={get state(){return state.current;},start,jump:leap,sim:(seconds,held={})=>{for(let i=0;i<seconds*120;i++)advance(1/120,{left:false,right:false,drift:false,...held});updateHud();if(state.current.over)finish();}};
+    if(import.meta.env.DEV)window.__game={get state(){return state.current;},start,jump:leap,sim:(seconds,held={})=>{for(let i=0;i<seconds*120;i++)advance(1/120,{left:false,right:false,drift:false,accelerate:false,brake:false,...held});updateHud();if(state.current.over)finish();}};
     return()=>{matchRef.current?.disconnect();cancelAnimationFrame(raf);observer.disconnect();if(import.meta.env.DEV)delete window.__game;};
   },[noCoin]);
   useEffect(()=>{const changed=()=>setFull(Boolean(document.fullscreenElement));document.addEventListener('fullscreenchange',changed);return()=>document.removeEventListener('fullscreenchange',changed);},[]);
@@ -175,7 +194,7 @@ function Game() {
       onPointerUp={()=>{keys.current[key]=false;}} onLostPointerCapture={()=>{keys.current[key]=false;}} onPointerCancel={()=>{keys.current[key]=false;}}
       onContextMenu={e=>e.preventDefault()} className={`drive-button ${extra}`}>{icon}</Button>
   );
-  return <main ref={stage} className={`game-stage ${match?'in-match':''} ${panel==='online'&&phase==='menu'?'in-lobby':''}`} data-ready={ready}>
+  return <main ref={stage} className={`game-stage ${phase==='menu'&&panel!=='online'?'menu-screen':''} ${match?'in-match':''} ${panel==='online'&&phase==='menu'?'in-lobby':''}`} data-ready={ready}>
     <canvas ref={canvas} className="game-canvas" aria-label={`Pista de Street Detours com ${car.name} ${car.model}`} />
     {!booted&&<Boot onDone={()=>setBooted(true)} />}
     <div className={`scene-vignette ${phase==='menu'?'menu-vignette':''}`} />
@@ -195,18 +214,21 @@ function Game() {
       </button>
     </>}
     {phase==='menu'&&!inGarage&&panel!=='online'&&<>
-      <section className="menu-title"><div className="eyebrow"><span /> SEM FREIO. SEM FIM.</div><h1>STREET<br/><span>DETOURS</span><i>↗</i></h1><p>A rua é sua. O limite, não.</p></section>
+      <div className="menu-red-backdrop" aria-hidden="true"/><Showcase cars={[{look:equippedLook}]} cols={1} className="menu-car-showcase" />
+      <section className="menu-title"><div className="eyebrow"><span /> SEM FREIO. SEM FIM.</div><h1>STREET<br/><span>DETOURS</span><i>↗</i></h1><p>A rua é sua. O limite, não.</p><small className="menu-version" style={{display:"block",marginTop:10,opacity:0.6,fontSize:12,letterSpacing:1}}>v3.1 · 08/12 · 23h40</small></section>
       <aside className="rail rail-left" aria-label="Menu">
         <Rail icon={<Warehouse/>} label="Garagem" onClick={()=>setPanel('garage')}/>
         <Rail icon={<Target/>} label="Missões" badge={claimable} onClick={()=>setPanel('missions')}/>
         <Rail icon={<Users/>} label="Amigos" badge={app.friends.incoming.length} onClick={()=>setPanel('friends')}/>
-        <Rail icon={<Gift/>} label="Baús" badge={app.chests.length} onClick={()=>{if(app.chests.length>0)setShowChest(true);}}/>
+        <Rail icon={<Gift/>} label="Baús" badge={app.chests.length} onClick={()=>setShowChestShop(true)}/>
+        <Rail icon={<ChartNoAxesCombined/>} label="Tops" onClick={()=>setPanel('tops')}/>
       </aside>
       <aside className="rail rail-right" aria-label="Online">
         <Rail icon={<Swords/>} label="Ranqueada" accent onClick={()=>openOnline(true)}/>
         <Rail icon={<Users/>} label="Salas" onClick={()=>openOnline(false)}/>
         <Rail icon={<UserCircle/>} label="Perfil" onClick={()=>{if(app.uid&&app.publicId)setProfileOf({uid:app.uid,username:app.username,publicId:app.publicId,selected:app.selected,best:app.best,xp:app.xp,trophies:app.trophies,equipped:app.equipped});else setPanel('account');}}/>
         <Rail icon={<User/>} label={app.username??'Conta'} onClick={()=>setPanel('account')}/>
+        {adminAllowed&&<Rail icon={<ShieldCheck/>} label="Admin" accent onClick={()=>setPanel('admin')}/>} 
       </aside>
       <section className="menu-bottom">
         <div className="car-label"><span className="car-number">{String(Math.max(1,CARS.findIndex(x=>x.id===car.id)+1)).padStart(2,'0')}</span><div><small>SEU CARRO</small><h2>{car.name} <span>{car.model}</span></h2></div><span className="car-tag">{car.tag}</span></div>
@@ -217,6 +239,8 @@ function Game() {
     </>}
     {inGarage&&<><div className="garage-view"><Showcase cars={[{look:previewLook}]} cols={1} className="showcase" interactive /><small className="drag-hint">Arraste para girar o carro</small></div><Garage look={previewLook} setLook={setPreviewLook} onClose={()=>setPanel('none')} /></>}
     {phase==='menu'&&panel==='account'&&<AccountPanel onClose={()=>setPanel('none')} />}
+    {phase==='menu'&&panel==='tops'&&<TopsPanel onClose={()=>setPanel('none')} />}
+    {phase==='menu'&&panel==='admin'&&<AdminPanel user={app.uid?{uid:app.uid,displayName:app.username,email:app.email}:null} onClose={()=>setPanel('none')} />}
     {phase==='menu'&&panel==='missions'&&<MissionsPanel onClose={()=>setPanel('none')} />}
     {phase==='menu'&&panel==='friends'&&<FriendsPanelAlias onClose={()=>setPanel('none')} onOpenProfile={p=>setProfileOf(p)} />}
     {phase==='menu'&&panel==='online'&&<Online key={onlineKey} initialCode={returnCode} startRanked={rankedFlag} onClose={closeOnline} onStart={startOnline} onNeedAccount={()=>setPanel('account')} />}
@@ -228,13 +252,14 @@ function Game() {
       {match&&phase==='play'&&fallen&&<div className="fallen-note">VOCÊ CAIU — esperando o fim da partida…</div>}
       {phase==='play'&&hud.damage>35&&<div className="damage-note">CARRO DANIFICADO</div>}
       {hud.drift>0&&phase==='play'&&<div className="drift-callout">DRIFT <span>+{hud.drift}</span></div>}
-      <div className="race-bottom"><div className="speedometer"><strong>{hud.speed}</strong><span>KM/H</span><div className="speed-bars">{Array.from({length:10},(_,i)=><i key={i} className={i<hud.speed/16?'lit':''}/>)}</div></div><div className="drive-controls"><div className="steering-controls">{hold('left','Esquerda',<ArrowLeft/>)}{hold('right','Direita',<ArrowRight/>)}</div><div className="action-controls">{hold('drift','Drift',<><RotateCcw/><span>DRIFT</span></>,'drift-button')}<Button variant="secondary" className="drive-button jump-button" disabled={phase!=='play'||hud.jumps>=2||(match?!match.settings.jump:false)} onPointerDown={e=>{e.preventDefault();leap();}} onClick={e=>{if(e.detail===0)leap();}} aria-label={hud.jumps===1?'Double jump':'Pular'} title="Pular / Double jump">{hud.jumps===1?<ChevronsUp/>:<ArrowUp/>}<span>{hud.jumps===1?'DOUBLE':'PULAR'}</span><div className="jump-dots"><i className={hud.jumps<1?'available':''}/><i className={hud.jumps<2?'available':''}/></div></Button></div></div></div>
+      <div className="race-bottom"><div className="speedometer"><strong>{hud.speed}</strong><span>KM/H</span><div className="speed-bars">{Array.from({length:10},(_,i)=><i key={i} className={i<hud.speed/16?'lit':''}/>)}</div></div><div className="power-bar">{([['lift','Suspensão',<ArrowUpFromLine/>],['boost','Turbo',<Zap/>],['oil','Óleo',<Droplets/>],['magnet','Ímã',<Magnet/>]] as [PowerType,string,React.ReactNode][]).map(([type,label,icon])=>{const active=type!=='oil'&&hud.timers[type]>0;return <Button key={type} variant="secondary" className={`power-button ${active?'is-active':''}`} disabled={phase!=='play'||hud.powers[type]<=0||active} onClick={()=>usePower(type)} title={`${label}: ${hud.powers[type]} disponível` }><span className="power-icon">{icon}</span><small>{active?`${hud.timers[type].toFixed(1)}s`:label}</small><b>{hud.powers[type]}</b></Button>})}</div><div className="drive-controls"><div className="steering-controls">{hold('left','Esquerda',<ArrowLeft/>)}{hold('right','Direita',<ArrowRight/>)}{hold('brake','Frear',<><ArrowDown/><span>FREIO</span></>,'pedal-button')}</div><div className="action-controls">{hold('drift','Drift',<><RotateCcw/><span>DRIFT</span></>,'drift-button')}<Button variant="secondary" className="drive-button jump-button" disabled={phase!=='play'||hud.jumps>=2||(match?!match.settings.jump:false)} onPointerDown={e=>{e.preventDefault();leap();}} onClick={e=>{if(e.detail===0)leap();}} aria-label={hud.jumps===1?'Double jump':'Pular'} title="Pular / Double jump">{hud.jumps===1?<ChevronsUp/>:<ArrowUp/>}<span>{hud.jumps===1?'DOUBLE':'PULAR'}</span><div className="jump-dots"><i className={hud.jumps<1?'available':''}/><i className={hud.jumps<2?'available':''}/></div></Button>{hold('accelerate','Acelerar',<><Gauge/><span>GÁS</span></>,'pedal-button gas-button')}</div></div></div>
     </>}
     {(phase==='over'||phase==='pause')&&<div className="modal-scrim"><section className="result-panel"><div className="eyebrow">{matchEnd?(matchEnd.ranked?'RANQUEADA 1V1':'FIM DA PARTIDA'):phase==='pause'?'PIT STOP':noCoin&&hud.coins>0?'PEGOU UMA MOEDA':'FIM DA CORRIDA'}</div><h2>{matchEnd?(matchEnd.won?'VENCEU!':'PERDEU'):phase==='pause'?'RESPIRA.':"MAIS UMA?"}</h2>{matchEnd&&<p className="match-result">Vencedor: <b>{matchEnd.winnerName}</b>{matchEnd.won&&<> · +{WIN_BONUS} moedas</>}{matchEnd.ranked&&matchEnd.won&&<> · +1 troféu</>}</p>}{phase==='over'&&<><div className="result-score">{hud.score.toLocaleString('pt-BR')}<small>PONTOS</small></div><div className="result-stats"><span><Flag/>{hud.distance} m</span><span><Coins/>+{hud.coins}</span><span><Trophy/>{app.trophies}</span></div><div className="result-xp"><RankBadge tierIdx={rk.tierIdx} division={rk.division} size={34}/><span><b>{rk.label}</b><i className="level-track"><i style={{width:`${rk.progress*100}%`}}/></i></span></div></>}
       {matchEnd?<><Button className="start-button" onClick={returnToRoom}><Users/>VOLTAR À SALA</Button><Button variant="ghost" onClick={leaveOnline}>Sair da sala</Button></>:<><Button className="start-button" onClick={()=>phase==='pause'?changePhase('play'):start()}>{phase==='pause'?<Play/>:<RotateCcw/>}{phase==='pause'?'CONTINUAR':'TENTAR DE NOVO'}</Button><Button variant="ghost" onClick={()=>changePhase('menu')}>Voltar à garagem</Button></>}
     </section></div>}
-    {help&&<div className="modal-scrim"><section className="result-panel controls-panel"><Button variant="ghost" size="icon" className="close-help" onClick={()=>setHelp(false)} aria-label="Fechar controles"><X/></Button><div className="eyebrow">NO VOLANTE</div><h2>CONTROLES</h2><dl><div><dt>Virar</dt><dd>← → / A D</dd></div><div><dt>Drift</dt><dd>Shift</dd></div><div><dt>Pular / double jump</dt><dd>Espaço / ↑</dd></div><div><dt>Pausar</dt><dd>P / Esc</dd></div></dl><p>Segure drift e vire para derrapar: as marcas saem das rodas de trás. Cones e caixas voam, vans e caminhões batem de verdade. Rampas fazem o carro voar. Caminhões vermelhos vêm na sua direção.</p><Button className="start-button" onClick={()=>setHelp(false)}>FECHOU <ChevronRight/></Button></section></div>}
+    {help&&<div className="modal-scrim"><section className="result-panel controls-panel"><Button variant="ghost" size="icon" className="close-help" onClick={()=>setHelp(false)} aria-label="Fechar controles"><X/></Button><div className="eyebrow">NO VOLANTE</div><h2>CONTROLES</h2><dl><div><dt>Virar</dt><dd>← → / A D</dd></div><div><dt>Acelerar / frear</dt><dd>W / S ou botões</dd></div><div><dt>Drift</dt><dd>Shift</dd></div><div><dt>Pular / double jump</dt><dd>Espaço / ↑</dd></div><div><dt>Poderes</dt><dd>Botões na HUD</dd></div><div><dt>Pausar</dt><dd>P / Esc</dd></div></dl><p>Segure drift e vire para derrapar: as marcas saem das rodas de trás. Cones e caixas voam, vans e caminhões batem de verdade. Rampas fazem o carro voar. Caminhões vermelhos vêm na sua direção.</p><Button className="start-button" onClick={()=>setHelp(false)}>FECHOU <ChevronRight/></Button></section></div>}
     {app.promo&&phase!=='play'&&<PromoModal onClaim={()=>setShowChest(true)} />}
+    {showChestShop&&<ChestShopModal onClose={()=>setShowChestShop(false)} onOpenRanked={()=>{setShowChestShop(false);setShowChest(true);}} />}
     {showChest&&!app.promo&&<ChestModal onClose={()=>setShowChest(false)} />}
   </main>;
 }

@@ -1,10 +1,9 @@
-Sons opcionais (substituem os sons sintetizados do jogo).
-Coloque aqui arquivos com estes nomes e o jogo usa automaticamente:
+Sons opcionais do Street Detours.
 
-  turbo.mp3   -> o "stu-tu-tu-tu" do turbo do Skyline (toca ao trocar de marcha, sair do drift e decolar)
-  coin.mp3    -> pegar moeda
-  crash.mp3   -> batida
-  engine.mp3  -> (reservado)
+  turbo-flutter.mp3 -> flutter do turbo; toca somente ao aliviar o acelerador depois de aceleração/carga, com intervalo mínimo entre disparos.
+  coin.mp3          -> coleta de moeda.
+  crash.mp3         -> colisão.
 
-Também aceita .ogg/.wav se você mudar a extensão em src/game/audio.ts (SAMPLE_EXT).
+O motor principal é sintetizado e acompanha a velocidade, a carga do acelerador e uma caixa virtual com histerese. O flutter não toca ao iniciar/terminar drift nem em toda troca virtual de marcha.
+
 Use apenas áudios que você tem direito de usar.

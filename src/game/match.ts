@@ -11,6 +11,7 @@ export type Room = {
 export type Live = {
   x: number; y: number; z: number; yaw: number; pitch: number; vx: number; vz: number;
   alive: boolean; score: number; car: string; name: string; t: number; diedAt: number | null; round?: number;
+  oilSpills?: { id: string; x: number; z: number; createdAt: number }[];
 };
 
 export const MAX_PLAYERS = 4;

@@ -16,6 +16,7 @@ export class MatchRunner {
   private lastSend = 0;
   private lastEval = 0;
   private sentDead = false;
+  private seenOil = new Set<string>();
   ended = false;
 
   constructor(readonly room: Room, readonly uid: string, private onEnd: (winner: string | null) => void) {
@@ -49,6 +50,17 @@ export class MatchRunner {
   tick(s: State, name: string, car: string, now = performance.now()) {
     if (this.ended) return;
     const dead = s.over;
+    // Poças de óleo são transmitidas junto aos snapshots para que os rivais atrás possam escorregar.
+    for (const [id, live] of Object.entries(this.live)) {
+      if (id === this.uid) continue;
+      for (const spill of live.oilSpills ?? []) {
+        if (this.seenOil.has(spill.id) || Date.now() - spill.createdAt > 12000) continue;
+        this.seenOil.add(spill.id);
+        // Todos os corredores compartilham a mesma origem de pista; o z do óleo é absoluto.
+        s.objs.push({ kind: "oil", power: "oil", id: spill.id, x: spill.x, z: spill.z, hit: false });
+      }
+    }
+    if (this.seenOil.size > 500) this.seenOil = new Set([...this.seenOil].slice(-250));
     if (now - this.lastSend > 100 || (dead && !this.sentDead)) {
       this.lastSend = now;
       if (dead) this.sentDead = true;
@@ -57,6 +69,7 @@ export class MatchRunner {
       const l: Live = {
         x: c.x, y: c.y, z: c.z, yaw: c.yaw, pitch: c.pitch, vx: c.vx, vz: c.vz, alive: !dead, score: Math.floor(c.z / 2) + s.coins * 10 + Math.floor(s.driftPts),
         car, name, t: Date.now(), diedAt: dead ? (prev?.diedAt ?? Date.now()) : null, round: this.room.round ?? 0,
+        oilSpills: s.objs.filter((o) => o.kind === "oil" && !o.hit && o.id).map((o) => ({ id: o.id!, x: o.x, z: o.z, createdAt: Date.now() })),
       };
       this.live[this.uid] = l;
       void pushLive(this.room.code, this.uid, l).catch(() => { /* rede instável: tenta no próximo envio */ });
