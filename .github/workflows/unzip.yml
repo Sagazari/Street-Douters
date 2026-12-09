@@ -81,6 +81,6 @@ jobs:
           if git diff --cached --quiet; then
             echo "Os arquivos extraídos são iguais aos atuais."
           else
-            git commit -m "chore: atualizar projeto a partir do ZIP [skip ci]"
+            git commit -m "chore: atualizar projeto a partir do ZIP"
             git push
           fi
