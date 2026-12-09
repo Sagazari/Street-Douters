@@ -222,17 +222,30 @@ export async function checkAdminAccess(uid: string, email: string | null): Promi
   const snap = await m.fs.getDoc(m.fs.doc(db, "admins", uid));
   return { allowed: snap.exists() && (snap.data() as { active?: boolean }).active === true, ceo: false };
 }
-export async function adminFindPlayer(identifier: string): Promise<{ uid: string; username: string | null; wallet: number; banned: boolean; selected: string; topKm: number; topDrift: number } | null> {
+export async function adminFindPlayer(identifier: string): Promise<{ uid: string; username: string | null; wallet: number; banned: boolean; selected: string; topKm: number; topDrift: number; owned: string[]; xp: number; trophies: number } | null> {
   const { m, db } = await services(); const clean = identifier.trim(); let uid = clean;
   if (/^\d{4,12}$/.test(clean)) { const idSnap = await m.fs.getDoc(m.fs.doc(db, "publicIds", clean)); if (!idSnap.exists()) return null; uid = (idSnap.data() as { uid: string }).uid; }
   const snap = await m.fs.getDoc(m.fs.doc(db, "users", uid)); if (!snap.exists()) return null;
   const d = snap.data() as Record<string, unknown>;
-  return { uid, username: typeof d.username === "string" ? d.username : null, wallet: Number(d.wallet ?? 0), banned: d.banned === true, selected: String(d.selected ?? "skyline"), topKm: Number(d.topKm ?? 0), topDrift: Number(d.topDrift ?? 0) };
+  return { uid, username: typeof d.username === "string" ? d.username : null, wallet: Number(d.wallet ?? 0), banned: d.banned === true, selected: String(d.selected ?? "skyline"), topKm: Number(d.topKm ?? 0), topDrift: Number(d.topDrift ?? 0), owned: Array.isArray(d.owned) ? (d.owned as unknown[]).map(String) : ["skyline"], xp: Number(d.xp ?? 0), trophies: Number(d.trophies ?? 0) };
 }
 export async function adminSetCoins(uid: string, amount: number): Promise<void> {
   if (!Number.isFinite(amount) || amount < 0 || amount > 100000000) throw new Error("Valor de moedas inválido.");
   const { m, db } = await services(); await m.fs.updateDoc(m.fs.doc(db, "users", uid), { wallet: Math.floor(amount) });
   await m.fs.setDoc(m.fs.doc(db, "publicProfiles", uid), { wallet: Math.floor(amount) }, { merge: true });
+}
+/** ADMIN: ajusta números do jogador (moedas, Top Drift, Top Km, melhor, XP, troféus) e/ou dá carros. */
+export async function adminPatchPlayer(uid: string, patch: Partial<Record<"wallet" | "topDrift" | "topKm" | "best" | "xp" | "trophies", number>>, giveCars: string[] = []): Promise<void> {
+  const clean: Record<string, number> = {};
+  for (const [k, v] of Object.entries(patch)) {
+    if (typeof v !== "number" || !Number.isFinite(v) || v < 0 || v > 1_000_000_000) throw new Error("Valor inválido.");
+    clean[k] = Math.floor(v);
+  }
+  const { m, db } = await services();
+  if (Object.keys(clean).length || giveCars.length) {
+    await m.fs.updateDoc(m.fs.doc(db, "users", uid), { ...clean, ...(giveCars.length ? { owned: m.fs.arrayUnion(...giveCars) } : {}) });
+  }
+  if (Object.keys(clean).length) await m.fs.setDoc(m.fs.doc(db, "publicProfiles", uid), clean, { merge: true });
 }
 export async function adminSetBan(uid: string, banned: boolean, reason = "") {
   const { m, db } = await services(); await m.fs.updateDoc(m.fs.doc(db, "users", uid), { banned, banReason: banned ? reason.slice(0, 160) : "", bannedAt: banned ? m.fs.serverTimestamp() : null });

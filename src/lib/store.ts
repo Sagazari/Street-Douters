@@ -217,6 +217,18 @@ export function claimMission(id: string): boolean {
 export const missionsToday = () => todayMissions(state.missions);
 
 // ---------------- carros ----------------
+/** ADMIN: dá itens à própria conta (moedas, carros, Top Drift, Top Km, XP, troféus). Sincroniza com a nuvem; só administradores passam dos limites normais das regras. */
+export function adminGrantSelf(g: { coins?: number; cars?: string[]; topDrift?: number; topKm?: number; xp?: number; trophies?: number }) {
+  const n = (v: number | undefined) => Math.max(0, Math.floor(Number(v) || 0));
+  set({
+    wallet: state.wallet + n(g.coins),
+    owned: Array.from(new Set([...state.owned, ...(g.cars ?? [])])),
+    topDrift: g.topDrift === undefined ? state.topDrift : n(g.topDrift),
+    topKm: g.topKm === undefined ? state.topKm : n(g.topKm),
+    xp: state.xp + n(g.xp),
+    trophies: state.trophies + n(g.trophies),
+  });
+}
 export function selectCar(id: string): boolean {
   if (!state.owned.includes(id)) return false;
   set({ selected: id });

@@ -1,9 +1,15 @@
-Sons opcionais do Street Detours.
+Sons do Street Detours.
 
-  turbo-flutter.mp3 -> flutter do turbo; toca somente ao aliviar o acelerador depois de aceleração/carga, com intervalo mínimo entre disparos.
+Skyline (cortados do áudio "stututu" enviado pelo dono do jogo, em /tmp/src):
+  sk-idle.mp3       -> loop do motor parado (~113 Hz), emenda sem estalo. O jogo acelera/desacelera o tom (playbackRate) conforme o giro.
+  sk-rev.mp3        -> loop do motor em giro alto (~200 Hz). Entra suave no lugar do "idle" quando o carro acelera.
+  sk-flutter-1..4   -> os "stututu" tirados do áudio original; tocam ao aliviar o acelerador depois de carga e ao acabar o nitro.
+  No nitro o volume bate ~12x por segundo (corte de giro) junto com as chamas do carro.
+
+Outros (opcionais):
+  turbo-flutter.mp3 -> flutter antigo (reserva se os sk-flutter não carregarem).
   coin.mp3          -> coleta de moeda.
   crash.mp3         -> colisão.
-
-O motor principal é sintetizado e acompanha a velocidade, a carga do acelerador e uma caixa virtual com histerese. O flutter não toca ao iniciar/terminar drift nem em toda troca virtual de marcha.
+  button-click.mp3  -> clique dos botões.
 
 Use apenas áudios que você tem direito de usar.

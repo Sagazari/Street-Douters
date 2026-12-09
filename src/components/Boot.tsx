@@ -167,7 +167,7 @@ export function Boot({ onDone }: { onDone: () => void }) {
       <div className="bt-bars" aria-hidden="true"><i /><i /></div>
       <div className="bt-flash" aria-hidden="true" />
       <button type="button" className="bt-mute" onClick={toggleMute} aria-label={muted ? "Ligar a música" : "Desligar a música"} title={muted ? "Ligar a música" : "Desligar a música"}><Speaker off={muted} /></button>
-      <small className="bt-copy">STREET DETOURS · v3.2</small>
+      <small className="bt-copy">STREET DETOURS · v3.3</small>
     </div>
   );
 }

@@ -3,7 +3,10 @@ import type { Ev } from "./engine";
 
 const MUTE_KEY = "street-detours-muted";
 const SAMPLE_EXT = "mp3";
-type SampleName = "turbo" | "turbo-flutter" | "coin" | "crash";
+type SampleName = "turbo" | "turbo-flutter" | "coin" | "crash" | "sk-idle" | "sk-rev" | "sk-flutter-1" | "sk-flutter-2" | "sk-flutter-3" | "sk-flutter-4";
+const SK_FLUTTERS = ["sk-flutter-1", "sk-flutter-2", "sk-flutter-3", "sk-flutter-4"] as const;
+/** Tons de referência (Hz) dos loops gravados do Skyline: parado ≈ 113 Hz, giro alto ≈ 200 Hz. */
+const SK_IDLE_HZ = 113, SK_REV_HZ = 200;
 type AC = typeof AudioContext;
 
 export class GameAudio {
@@ -22,7 +25,10 @@ export class GameAudio {
   private lastThrottle = false;
   private lastLoadedAt = -10;
   private lastFlutterAt = -10;
+  private wasBoosted = false;
   private shiftUntil = -10;
+  /** Motor do Skyline feito com o som real: dois loops (parado e giro alto) que seguem o giro do carro. */
+  private sk: { idle: AudioBufferSourceNode; rev: AudioBufferSourceNode; idleGain: GainNode; revGain: GainNode; cut: GainNode } | null = null;
   muted = false;
 
   constructor() {
@@ -78,7 +84,7 @@ export class GameAudio {
     sc.connect(bp); bp.connect(sg); sg.connect(master); sc.start();
     this.screechGain = sg;
 
-    for (const name of ["turbo", "turbo-flutter", "coin", "crash"] as const) void this.load(name);
+    for (const name of ["turbo", "turbo-flutter", "coin", "crash", "sk-idle", "sk-rev", ...SK_FLUTTERS] as const) void this.load(name);
   }
 
   private async load(name: SampleName) {
@@ -106,6 +112,7 @@ export class GameAudio {
       this.engineGain.gain.setTargetAtTime(0, t, 0.08);
       this.whineGain.gain.setTargetAtTime(0, t, 0.08);
       this.screechGain.gain.setTargetAtTime(0, t, 0.05);
+      if (this.sk) { this.sk.idleGain.gain.setTargetAtTime(0, t, 0.08); this.sk.revGain.gain.setTargetAtTime(0, t, 0.08); }
       this.lastThrottle = false;
       return;
     }
@@ -127,7 +134,27 @@ export class GameAudio {
     this.engineFilter.frequency.setTargetAtTime(850 + rpm * 2600, t, 0.07);
     const shiftDip = t < this.shiftUntil ? 0.68 : 1;
     const engineVolume = (0.065 + rpm * 0.065) * (throttle ? 1 : 0.72) * (boosted ? 1.12 : 1) * shiftDip;
-    this.engineGain.gain.setTargetAtTime(engineVolume, t, 0.07);
+    const useSample = turboEnabled && this.ensureSkyline();
+    this.engineGain.gain.setTargetAtTime(useSample ? 0 : engineVolume, t, 0.07);
+    if (this.sk) {
+      if (useSample) {
+        // o tom segue o giro do carro (tempo exato): loop parado -> loop de giro alto, com troca suave
+        const rpmS = boosted ? Math.max(rpm, 0.97) : rpm;
+        const f = (100 + rpmS * 135) * (airborne ? 1.08 : 1);
+        const idleW = Math.max(0, Math.min(1, (172 - f) / 52));
+        const revW = Math.max(0, Math.min(1, (f - 122) / 52));
+        const vol = (throttle ? 1 : 0.68) * shiftDip * (boosted ? 1.1 : 1);
+        this.sk.idle.playbackRate.setTargetAtTime(f / SK_IDLE_HZ, t, 0.05);
+        this.sk.rev.playbackRate.setTargetAtTime(f / SK_REV_HZ, t, 0.05);
+        this.sk.idleGain.gain.setTargetAtTime(idleW * vol, t, 0.06);
+        this.sk.revGain.gain.setTargetAtTime(revW * vol, t, 0.06);
+        // nitro: "corte de giro" (limitador) batendo ~12 vezes por segundo
+        this.sk.cut.gain.setTargetAtTime(boosted ? (Math.floor(t * 12) % 2 === 0 ? 1 : 0.28) : 1, t, 0.012);
+      } else {
+        this.sk.idleGain.gain.setTargetAtTime(0, t, 0.06);
+        this.sk.revGain.gain.setTargetAtTime(0, t, 0.06);
+      }
+    }
 
     // Assobio de spool é sutil e acompanha carga; não existe assobio constante ao simplesmente rodar.
     this.whine.frequency.setTargetAtTime(1150 + speed * 2600 + rpm * 550, t, 0.08);
@@ -140,20 +167,55 @@ export class GameAudio {
       this.lastFlutterAt = t;
       this.playFlutter();
     }
+    // fim do nitro: alívio do turbo (stututu)
+    if (this.wasBoosted && !boosted && turboEnabled) this.playFlutter();
+    this.wasBoosted = boosted;
     this.lastThrottle = throttle;
   }
 
   private playFlutter() {
     if (!this.ctx || !this.master || this.muted) return;
-    const sample = this.samples["turbo-flutter"];
+    const avail = SK_FLUTTERS.filter((n) => this.samples[n]);
+    const sample = avail.length ? this.samples[avail[Math.floor(Math.random() * avail.length)]!] : this.samples["turbo-flutter"];
     if (!sample) return; // não substitui o som real por um efeito genérico repetido
     const src = this.ctx.createBufferSource();
     const gain = this.ctx.createGain();
     src.buffer = sample;
-    gain.gain.value = 0.34;
+    gain.gain.value = avail.length ? 0.4 : 0.34;
     src.connect(gain);
     gain.connect(this.master);
     src.start();
+  }
+
+  private ensureSkyline(): boolean {
+    const ctx = this.ctx, master = this.master, a = this.samples["sk-idle"], b = this.samples["sk-rev"];
+    if (!ctx || !master || !a || !b) return false;
+    if (this.sk) return true;
+    const cut = ctx.createGain(); cut.gain.value = 1; cut.connect(master);
+    const mk = (buf: AudioBuffer) => {
+      const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true;
+      const g = ctx.createGain(); g.gain.value = 0; src.connect(g); g.connect(cut); src.start();
+      return { src, g };
+    };
+    const i = mk(a), r = mk(b);
+    this.sk = { idle: i.src, rev: r.src, idleGain: i.g, revGain: r.g, cut };
+    return true;
+  }
+
+  /** Som ao usar um poder (botão único): suspensão sobe, nitro com stututu, óleo espirrando, ímã zumbindo. */
+  power(type: "lift" | "boost" | "oil" | "magnet") {
+    if (!this.ctx || !this.master || this.muted) return;
+    const ctx = this.ctx;
+    if (type === "lift") { this.whoosh(0.55, 260, 900); setTimeout(() => this.thump(), 520); }
+    else if (type === "boost") {
+      this.playFlutter(); this.whoosh(0.7, 500, 3200);
+      for (let i = 0; i < 4; i++) this.pop(ctx.currentTime + 0.1 + i * 0.09);
+    } else if (type === "oil") { this.whoosh(0.3, 2600, 500); this.thump(); }
+    else {
+      const t = ctx.currentTime, o = ctx.createOscillator(); o.type = "sine"; o.frequency.setValueAtTime(260, t); o.frequency.exponentialRampToValueAtTime(980, t + 0.45);
+      const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.14, t + 0.08); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.5);
+      o.connect(g); g.connect(this.master); o.start(t); o.stop(t + 0.55);
+    }
   }
 
   reset() { this.gear = 0; this.lastThrottle = false; this.lastLoadedAt = -10; this.lastFlutterAt = -10; this.shiftUntil = -10; }

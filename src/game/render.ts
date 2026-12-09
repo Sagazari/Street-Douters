@@ -69,10 +69,31 @@ function applyLook(base: CarSpec, look: Look, time: number): CarSpec {
 }
 const withAlpha = (hex: string, a: number) => hex.length === 7 ? hex + Math.round(a * 255).toString(16).padStart(2, '0') : hex;
 
+/** Quanto a carroceria sobe com o poder de suspensão (as rodas continuam no chão). */
+const LIFT_H = 1.15;
+const POWER_COLORS: Record<string, string> = { lift: '#b56cff', boost: '#ff6a32', oil: '#e5b93d', magnet: '#39c9ff' };
+/** Ícone do poder no mapa: pequeno, do tamanho de uma moeda, desenhado com traços (não cresce de longe). */
+function powerBadge(c: CanvasRenderingContext2D, type: string, x: number, y: number, r: number) {
+  const color = POWER_COLORS[type] ?? '#ffffff';
+  c.save(); c.translate(x, y);
+  c.fillStyle = '#10131a'; c.strokeStyle = color; c.lineWidth = Math.max(1, r * 0.2);
+  c.beginPath(); c.arc(0, 0, r, 0, Math.PI * 2); c.fill(); c.stroke();
+  if (r >= 3.5) {
+    c.strokeStyle = color; c.fillStyle = color; c.lineWidth = Math.max(1, r * 0.16); c.lineCap = 'round'; c.lineJoin = 'round';
+    const u = r * 0.5;
+    c.beginPath();
+    if (type === 'lift') { c.moveTo(0, -u); c.lineTo(u * 0.9, 0); c.moveTo(0, -u); c.lineTo(-u * 0.9, 0); c.moveTo(0, -u); c.lineTo(0, u); c.moveTo(-u * 0.8, u); c.lineTo(u * 0.8, u); c.stroke(); }
+    else if (type === 'boost') { c.moveTo(u * 0.25, -u * 1.05); c.lineTo(-u * 0.7, u * 0.15); c.lineTo(-u * 0.05, u * 0.15); c.lineTo(-u * 0.25, u * 1.05); c.lineTo(u * 0.7, -u * 0.2); c.lineTo(u * 0.05, -u * 0.2); c.closePath(); c.fill(); }
+    else if (type === 'oil') { c.moveTo(0, -u * 1.05); c.bezierCurveTo(u * 0.9, -u * 0.1, u * 0.8, u * 0.95, 0, u * 0.95); c.bezierCurveTo(-u * 0.8, u * 0.95, -u * 0.9, -u * 0.1, 0, -u * 1.05); c.fill(); }
+    else { c.arc(0, -u * 0.1, u * 0.75, Math.PI, 0); c.lineTo(u * 0.75, u * 0.9); c.moveTo(-u * 0.75, -u * 0.1); c.lineTo(-u * 0.75, u * 0.9); c.stroke(); c.fillStyle = '#ff4d4d'; c.fillRect(-u * 0.95, u * 0.55, u * 0.4, u * 0.45); c.fillStyle = '#e8eef6'; c.fillRect(u * 0.55, u * 0.55, u * 0.4, u * 0.45); }
+  }
+  c.restore();
+}
+
 function drawCar(c: CanvasRenderingContext2D, cam: Camera, s: State, p: Palette, baseSpec: CarSpec, menu: boolean, look: Look) {
   const spec = applyLook(baseSpec, look, s.time), fxe = effectById(look.effect);
   const car = s.car, yaw = menu ? (car.yaw || -0.28) : car.yaw;
-  const y = car.y, pitch = menu ? 0 : car.pitch, susp = menu ? 0 : car.susp;
+  const y = car.y, pitch = menu ? 0 : car.pitch, susp = menu ? 0 : car.susp + (s.liftAmt || 0) * LIFT_H;
   const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
   // local car space (x right, h up, z nose) -> world, with pitch around the middle of the car and body suspension
   const at = (x: number, h: number, z: number, body = true): V => {
@@ -146,7 +167,15 @@ function drawCar(c: CanvasRenderingContext2D, cam: Camera, s: State, p: Palette,
     }
     polygon(c, cam, Array.from({ length: 8 }, (_, i) => pt(s0 + near * 0.02, 0.07, i * Math.PI / 4)), '#2c2d31');
   };
+  const strut = (sx: number, z: number) => {
+    const la = menu ? 0 : (s.liftAmt || 0);
+    if (la < 0.02) return;
+    const W = at(sx * (hw - 0.02), 0.4, z, false), H = la * LIFT_H + 0.3;
+    block(c, cam, W[0], W[2], 0.17, 0.17, W[1], H, '#8f959e', '#c4c9d1', '#555a63', yaw);
+    block(c, cam, W[0], W[2], 0.1, 0.1, W[1] + 0.08, H * 0.7, '#2b2e34', '#3a3e46', '#1b1d21', yaw);
+  };
   wheel(farSide, -hl * 0.64, false); wheel(farSide, hl * 0.64, true);
+  strut(farSide, -hl * 0.64); strut(farSide, hl * 0.64);
 
   // ---- body shell
   const sections: [number, number, number][] = [[-hl, hw * 0.94, 0.66], [-hl * 0.7, hw, deck], [hl * 0.2, hw, belt], [hl, hw * 0.92, hood]];
@@ -261,6 +290,40 @@ function drawCar(c: CanvasRenderingContext2D, cam: Camera, s: State, p: Palette,
       poly([[x - 0.05, 0.27, rz - 0.05], [x + 0.05, 0.27, rz - 0.05], [x, 0.27, rz - 0.05 - len * 0.55]], fxe.color2 ?? '#ffe14a');
     }
   }
+  // ---- nitro: chamas pulsando no ritmo do corte de giro (limitador), diamantes de choque, faíscas e brilho do turbo
+  const bo = menu ? 0 : (s.boostAmt || 0);
+  if (bo > 0.03) {
+    const cut = Math.floor(s.time * 12) % 2 === 0 ? 1 : 0.5;
+    const flick = 0.75 + 0.25 * Math.sin(s.time * 93) + 0.18 * Math.sin(s.time * 57);
+    const len = (0.9 + 2.6 * flick * cut) * bo;
+    for (const x of spec.id === 'nsx' || spec.id === 'rx7' ? [-0.45, 0.45] : [-0.62, -0.44]) {
+      poly([[x - 0.24, 0.27, rz - 0.04], [x + 0.24, 0.27, rz - 0.04], [x + 0.05, 0.33, rz - 0.04 - len * 1.15], [x - 0.05, 0.21, rz - 0.04 - len * 1.05]], 'rgba(70,150,255,0.5)');
+      poly([[x - 0.15, 0.27, rz - 0.05], [x + 0.15, 0.27, rz - 0.05], [x + 0.03, 0.3, rz - 0.05 - len * 0.85], [x - 0.03, 0.24, rz - 0.05 - len * 0.8]], 'rgba(255,138,31,0.92)');
+      poly([[x - 0.08, 0.27, rz - 0.06], [x + 0.08, 0.27, rz - 0.06], [x, 0.27, rz - 0.06 - len * 0.5]], '#fff3b0');
+      for (const k of [0.38, 0.7]) { const dz = rz - 0.06 - len * k; poly([[x - 0.045, 0.27, dz], [x, 0.3, dz - 0.07], [x + 0.045, 0.27, dz], [x, 0.24, dz + 0.07]], 'rgba(255,255,255,0.85)'); }
+    }
+    if (cut === 1) for (let i = 0; i < 6; i++) {
+      const a = Math.sin(s.time * 31 + i * 7.1), b = Math.sin(s.time * 47 + i * 3.3), zz = rz - 0.4 - i * 0.22 * bo;
+      poly([[a * 0.5 - 0.02, 0.28 + b * 0.18, zz], [a * 0.5 + 0.02, 0.28 + b * 0.18, zz], [a * 0.5, 0.31 + b * 0.18, zz - 0.06]], '#ffd27a');
+    }
+    const glow = project(cam, at(0, 0.32, rz - 0.9));
+    if (glow) {
+      const gr = cam.f / glow.d * 2.2 * bo, g = c.createRadialGradient(glow.x, glow.y, 0, glow.x, glow.y, gr);
+      g.addColorStop(0, 'rgba(120,190,255,0.38)'); g.addColorStop(1, 'rgba(120,190,255,0)');
+      c.save(); c.globalCompositeOperation = 'lighter'; c.fillStyle = g; c.beginPath(); c.arc(glow.x, glow.y, gr, 0, Math.PI * 2); c.fill(); c.restore();
+    }
+  }
+  // ---- óleo: mancha que se abre atrás do carro e gotas caindo do para-choque
+  const op = menu ? 0 : (s.oilPulse || 0);
+  if (op > 0) {
+    const k = 1 - op / 0.7, fade = 1 - k * 0.45;
+    const blob: [number, number, number][] = Array.from({ length: 14 }, (_, i) => { const a = i / 14 * Math.PI * 2, rr = 1 + 0.2 * Math.sin(a * 3 + 1.3); return [Math.cos(a) * (0.35 + k * 1.1) * rr, 0.03, rz - 0.9 - k * 1.3 + Math.sin(a) * (0.3 + k * 0.7) * rr] as [number, number, number]; });
+    poly(blob, `rgba(8,10,15,${0.88 * fade})`);
+    for (let j = 0; j < 8; j++) {
+      const dq = project(cam, at((j - 3.5) * 0.13 * (1 + k), Math.max(0.04, 0.5 - 1.1 * k * k + 0.18 * Math.sin(k * Math.PI) * (j % 3)), rz - 0.2 - k * (0.9 + j * 0.1)));
+      if (dq) { const rr = Math.max(1, cam.f / dq.d * 0.045); c.fillStyle = '#0b0d12'; c.beginPath(); c.ellipse(dq.x, dq.y, rr * 0.8, rr * 1.2, 0, 0, Math.PI * 2); c.fill(); }
+    }
+  }
   // ---- frente: grade, faróis, entrada de ar, placa e setas (visível na vitrine giratória)
   if (seeFront) {
     const fz = hl + 0.012;
@@ -291,6 +354,7 @@ function drawCar(c: CanvasRenderingContext2D, cam: Camera, s: State, p: Palette,
     poly([[-0.22, 0.31, fz + 0.03], [0.22, 0.31, fz + 0.03], [0.22, 0.41, fz + 0.03], [-0.22, 0.41, fz + 0.03]], '#e8eaee');
     poly([[-0.2, 0.33, fz + 0.034], [0.2, 0.33, fz + 0.034], [0.2, 0.39, fz + 0.034], [-0.2, 0.39, fz + 0.034]], '#2a2c33');
   }
+  strut(nearSide, -hl * 0.64); strut(nearSide, hl * 0.64);
   wheel(nearSide, -hl * 0.64, false); wheel(nearSide, hl * 0.64, true);
 }
 function obstacle(c: CanvasRenderingContext2D,cam:Camera,o:Obj,p:Palette,time:number) {
@@ -302,13 +366,25 @@ function obstacle(c: CanvasRenderingContext2D,cam:Camera,o:Obj,p:Palette,time:nu
     c.fillStyle=p.coinEdge;c.textAlign='center';c.font=`bold ${r*1.2}px sans-serif`;c.fillText('$',q.x,q.y+r*0.4);return;
   }
   if(o.kind==='power') {
-    const q=project(cam,[o.x,1.35+Math.sin(time*4+o.z)*0.12,o.z]);if(!q)return;
-    const r=Math.max(7,cam.f/q.d*0.62);const colors:Record<string,string>={lift:'#b56cff',boost:'#ff6a32',oil:'#e5b93d',magnet:'#39c9ff'};
-    const color=colors[o.power??'boost']??'#ffffff';c.save();c.shadowColor=color;c.shadowBlur=r*0.9;c.fillStyle=color;c.beginPath();c.arc(q.x,q.y,r,0,Math.PI*2);c.fill();c.shadowBlur=0;c.fillStyle='#10131a';c.textAlign='center';c.textBaseline='middle';c.font=`900 ${r*1.05}px sans-serif`;c.fillText(({lift:'↑',boost:'⚡',oil:'●',magnet:'M'} as Record<string,string>)[o.power??'boost']??'?',q.x,q.y);c.restore();return;
+    const q=project(cam,[o.x,1.2+Math.sin(time*4+o.z)*0.1,o.z]);if(!q)return;
+    const r=cam.f/q.d*0.58;if(r<1.2)return;
+    powerBadge(c,o.power??'boost',q.x,q.y,r);return;
   }
   if(o.kind==='oil') {
-polygon(c,cam,[[o.x-1.55,0.025,o.z-2.0],[o.x+1.55,0.025,o.z-2.0],[o.x+1.55,0.025,o.z+2.0],[o.x-1.55,0.025,o.z+2.0]],'rgba(12,16,23,0.9)');
-    polygon(c,cam,[[o.x-0.9,0.035,o.z-1.45],[o.x+0.8,0.035,o.z-1.2],[o.x+1.05,0.035,o.z+1.2],[o.x-1.1,0.035,o.z+1.4]],'rgba(89,105,128,0.3)');return;
+    const age=o.born===undefined?9:time-o.born,k=Math.min(1,age/0.75),e=1-Math.pow(1-k,3),sz=0.25+0.75*e;
+    const blob=(rx:number,rz:number,wob:number,ox=0,oz=0,y=0.025):V[]=>Array.from({length:16},(_,i)=>{const a=i/16*Math.PI*2,rr=1+wob*(0.5*Math.sin(a*3+o.z)+0.35*Math.sin(a*5+1.7)+0.15*Math.sin(a*2));return [o.x+ox+Math.cos(a)*rx*sz*rr,y,o.z+oz+Math.sin(a)*rz*sz*rr] as V;});
+    polygon(c,cam,blob(1.7,2.15,0.18),'rgba(10,13,19,0.92)');
+    polygon(c,cam,blob(1.25,1.6,0.22,-0.1,0.1,0.035),'rgba(70,86,112,0.35)');
+    const sheen=0.5+0.5*Math.sin(time*2.2+o.z);
+    polygon(c,cam,blob(0.8,1.1,0.25,0.2,-0.15,0.04),`rgba(${Math.round(110+80*sheen)},${Math.round(150+60*(1-sheen))},255,0.2)`);
+    if(k<1){ // gotas caindo do carro até a poça
+      const t2=Math.min(1,k/0.55);
+      for(let j=0;j<7;j++){
+        const ph=j/7,sx=o.x+Math.sin(j*2.4)*0.5*(1-t2),sz2=o.z+3.4*(1-t2)*(1-ph*0.3),sy=0.9*(1-t2)*(1-t2)+0.05+0.5*Math.sin(t2*Math.PI)*(0.3+ph*0.4);
+        const q=project(cam,[sx,sy,sz2]);if(q){const rr=Math.max(1,cam.f/q.d*0.09);c.fillStyle='#0b0d12';c.beginPath();c.ellipse(q.x,q.y,rr*0.8,rr*1.2,0,0,Math.PI*2);c.fill();}
+      }
+    }
+    return;
   }
   if(o.kind==='ramp') {
     const z0=o.z-RAMP_LEN/2,z1=o.z+RAMP_LEN/2,x0=o.x-1.5,x1=o.x+1.5;
@@ -363,7 +439,7 @@ polygon(c,cam,[[o.x-1.55,0.025,o.z-2.0],[o.x+1.55,0.025,o.z-2.0],[o.x+1.55,0.025
 export function draw(c:CanvasRenderingContext2D,s:State,w:number,h:number,p:Palette,menu=false,lookIn:Look|string='skyline',lift=0,ghosts:Ghost[]=[]) {
   const look:Look=typeof lookIn==='string'?{car:lookIn,skin:null,wheels:null,effect:null}:lookIn;
   const spec=carById(look.car);
-  const cam:Camera={x:s.car.x*0.55,y:(menu?(w>h?2.6:3.2):3.8)+s.car.y*0.3,z:s.car.z-(menu?7.8:9.5),f:Math.min(h*0.94,w*1.1),horizon:h*((menu&&w>h?0.28:w>h?0.35:0.38)-lift),w,h};
+  const cam:Camera={x:s.car.x*0.55,y:(menu?(w>h?2.6:3.2):3.8)+s.car.y*0.3,z:s.car.z-(menu?7.8:9.5),f:Math.min(h*0.94,w*1.1)*(menu?1:1-0.07*(s.boostAmt||0)),horizon:h*((menu&&w>h?0.28:w>h?0.35:0.38)-lift),w,h};
   if(s.shake>0){cam.x+=Math.sin(s.time*71)*s.shake*0.35;cam.y+=Math.cos(s.time*89)*s.shake*0.2;}
   const sky=c.createLinearGradient(0,0,0,cam.horizon+100);sky.addColorStop(0,p.sky);sky.addColorStop(1,p.skyLow);c.fillStyle=sky;c.fillRect(0,0,w,h);
   c.fillStyle=p.cloud;c.globalAlpha=0.5;
@@ -435,13 +511,24 @@ export function draw(c:CanvasRenderingContext2D,s:State,w:number,h:number,p:Pale
   }
   ghosts.forEach(g=>items.push({z:g.z,draw:()=>ghostItem(c,cam,s,p,g)}));
   items.push({z:s.car.z,draw:()=>drawCar(c,cam,s,p,spec,menu,look)});items.sort((a,b)=>b.z-a.z);items.forEach(item=>item.draw());
+  // linhas de velocidade nas bordas durante o nitro
+  const bst=menu?0:(s.boostAmt||0);
+  if(bst>0.05){
+    c.save();c.lineCap='round';
+    for(let i=0;i<22;i++){
+      const ang=i/22*Math.PI*2+Math.sin(i*12.9)*0.1,ph=(s.time*2.6+i*0.37)%1,r0=Math.min(w,h)*(0.42+ph*0.5),r1=r0+Math.min(w,h)*(0.1+0.16*ph);
+      c.strokeStyle=`rgba(255,255,255,${0.2*bst*(1-ph)})`;c.lineWidth=1+ph*2;
+      c.beginPath();c.moveTo(w/2+Math.cos(ang)*r0*1.5,h*0.55+Math.sin(ang)*r0);c.lineTo(w/2+Math.cos(ang)*r1*1.5,h*0.55+Math.sin(ang)*r1);c.stroke();
+    }
+    c.restore();
+  }
   // (efeito estético antigo do drift, as faixas fixas atrás do carro, foi removido: as marcas reais das rodas de trás e a fumaça ficam)
 }
 
 /** Outros jogadores numa partida online. */
 export type Ghost = { name: string; carId: string; x: number; y: number; z: number; yaw: number; pitch: number; alive: boolean; skin?: string | null; wheels?: string | null; effect?: string | null };
 export function ghostItem(c: CanvasRenderingContext2D, cam: Camera, s: State, p: Palette, g: Ghost) {
-  const fake = { ...s, car: { ...s.car, x: g.x, y: g.y, z: g.z, yaw: g.yaw, pitch: g.pitch, steer: 0, susp: 0, ramp: null, air: g.y > 0.05 } } as State;
+  const fake = { ...s, car: { ...s.car, x: g.x, y: g.y, z: g.z, yaw: g.yaw, pitch: g.pitch, steer: 0, susp: 0, ramp: null, air: g.y > 0.05 }, liftAmt: 0, boostAmt: 0 } as State;
   c.save();
   if (!g.alive) c.globalAlpha = 0.35;
   drawCar(c, cam, fake, p, carById(g.carId), false, { car: g.carId, skin: g.skin ?? null, wheels: g.wheels ?? null, effect: g.effect ?? null });

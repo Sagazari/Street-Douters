@@ -757,3 +757,18 @@ html, body, #root { width:100%; height:100%; min-height:100%; margin:0; overflow
   .game-stage.menu-screen .car-label h2 span { display:none; }
   .game-stage.menu-screen .record { bottom:118px; }
 }
+
+/* ===== PODER: um botão só, na lateral direita, translúcido (efeito vidro) ===== */
+.power-slot { position:absolute; z-index:6; right:max(14px,env(safe-area-inset-right)); top:50%; transform:translateY(-50%); width:58px; height:58px; padding:0; display:grid; place-items:center; border-radius:50%; color:#fff; pointer-events:auto; touch-action:none; cursor:pointer;
+  border:1px solid rgba(255,255,255,.22); background:rgba(8,13,21,.26); backdrop-filter:blur(10px) saturate(1.35); -webkit-backdrop-filter:blur(10px) saturate(1.35); box-shadow:0 6px 18px rgba(0,0,0,.2), inset 0 1px 0 rgba(255,255,255,.14); transition:opacity .2s, background .2s, border-color .2s; --pc:#ffffff; --pct:0; }
+.power-slot svg { width:26px; height:26px; filter:drop-shadow(0 1px 3px rgba(0,0,0,.45)); }
+.power-slot.empty { opacity:.3; border-style:dashed; }
+.power-slot.has { border-color:var(--pc); background:rgba(8,13,21,.34); color:var(--pc); box-shadow:0 0 18px color-mix(in srgb, var(--pc) 45%, transparent), inset 0 1px 0 rgba(255,255,255,.18); }
+.power-slot.has:not(.is-active):not(:disabled) { animation:slotPulse 1.6s ease-in-out infinite; }
+.power-slot:not(:disabled):active { transform:translateY(-50%) scale(.92); background:rgba(255,255,255,.22); }
+.power-slot:disabled.has { opacity:.7; }
+.power-slot.p-lift { --pc:#b56cff; } .power-slot.p-boost { --pc:#ff7a3a; } .power-slot.p-oil { --pc:#f0c542; } .power-slot.p-magnet { --pc:#39c9ff; }
+.power-slot .ring { position:absolute; inset:-5px; border-radius:50%; pointer-events:none; background:conic-gradient(var(--pc) calc(var(--pct) * 360deg), rgba(255,255,255,.08) 0); -webkit-mask:radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px)); mask:radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px)); }
+@keyframes slotPulse { 0%,100% { box-shadow:0 0 12px color-mix(in srgb, var(--pc) 35%, transparent), inset 0 1px 0 rgba(255,255,255,.18); } 50% { box-shadow:0 0 24px color-mix(in srgb, var(--pc) 70%, transparent), inset 0 1px 0 rgba(255,255,255,.18); } }
+@media (orientation:portrait) { .power-slot { top:auto; bottom:calc(max(24px,env(safe-area-inset-bottom)) + 168px); transform:none; } .power-slot:not(:disabled):active { transform:scale(.92); } }
+.admin-tabs { margin:10px 0 4px; }

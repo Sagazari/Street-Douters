@@ -15,6 +15,7 @@ import { RankBadge } from '../components/RankBadge';
 import { Showcase } from '../components/Showcase';
 import { ChestModal, ChestShopModal, PromoModal } from '../components/Rewards';
 import { GameAudio } from '../game/audio';
+import { cheats as cheatCfg, loadCheats, OFF as OFF_CHEATS } from '../game/cheats';
 import { CARS, carById } from '../game/cars';
 import type { Look } from '../game/cosmetics';
 import { activatePower, initial, jump, score, speedOf, step, type PowerType, type State } from '../game/engine';
@@ -84,7 +85,7 @@ function Game() {
   const runResult=():RunStats=>{const s=state.current;return{coins:s.coins,score:score(s),distance:s.car.z,driftPts:s.driftPts,ramps:runStats.current.ramps,smash:runStats.current.smash};};
   function start() {
     matchRef.current=null;sceneryRef.current='day';setMatch(null);setMatchEnd(null);runStats.current=newRun();
-    state.current=initial(noCoin,carById(appRef.current.selected).stats);setHud(emptyHud);changePhase('play');setHelp(false);setPanel('none');
+    {const cfg=adminAllowed?cheatCfg:OFF_CHEATS,base=carById(appRef.current.selected).stats;state.current=initial(noCoin,{...base,maxSpeed:base.maxSpeed*cfg.speed});Object.assign(state.current.cheats,cfg);}setHud(emptyHud);changePhase('play');setHelp(false);setPanel('none');
     const a=getAudio();a.start();a.reset();
   }
   function startOnline(room:Room) {
@@ -122,12 +123,12 @@ function Game() {
   }
   function closeOnline() { setPanel('none'); if(!matchRef.current)void leaveLandscape(); }
   function leap() {if(phaseRef.current==='play'){jump(state.current);updateHud();}}
-  function usePower(type:PowerType) {if(phaseRef.current==='play'&&activatePower(state.current,type))updateHud();}
+  function usePower(type:PowerType) {if(phaseRef.current==='play'&&activatePower(state.current,type)){audio.current?.power(type);updateHud();}}
   function finish() {
     finishRun(runResult());
     updateHud();changePhase('over');
   }
-  useEffect(()=>{initStore();setMuted(getAudio().muted);return()=>{audio.current?.stop();};},[]);
+  useEffect(()=>{loadCheats();initStore();setMuted(getAudio().muted);return()=>{audio.current?.stop();};},[]);
   // Efeito global de clique: usa o sample enviado, inclusive nos controles de toque da corrida.
   useEffect(()=>{
     const source=new Audio('/sounds/button-click.mp3');source.preload='auto';
@@ -165,7 +166,7 @@ function Game() {
     let width=0,height=0,raf=0,last=performance.now(),acc=0;
     const resize=()=>{const rect=el.getBoundingClientRect();width=rect.width;height=rect.height;const dpr=Math.min(window.devicePixelRatio||1,2);el.width=Math.round(width*dpr);el.height=Math.round(height*dpr);c.setTransform(dpr,0,0,dpr,0,0);};
     const observer=new ResizeObserver(resize);observer.observe(el);resize();
-    const advance=(dt:number,held:Held)=>{step(state.current,dt,{steer:steeringOf(held),drift:held.drift,accelerate:held.accelerate,brake:held.brake},matchRef.current?.rng??Math.random);};
+    const advance=(dt:number,held:Held)=>{step(state.current,dt,{steer:steeringOf(held),drift:held.drift,accelerate:held.brake?false:undefined,brake:held.brake},matchRef.current?.rng??Math.random);};
     const loop=(t:number)=>{
       const dt=Math.min((t-last)/1000,0.05);last=t;
       const s=state.current,sound=audio.current;
@@ -175,7 +176,7 @@ function Game() {
       if(phaseRef.current==='play'&&go){advance(dt,keys.current);acc+=dt;if(acc>0.08){updateHud();if(runner)setBoard(runner.board());acc=0;}}
       if(runner&&phaseRef.current==='play'&&go){runner.tick(s,appRef.current.username??'Jogador',appRef.current.selected,now);if(s.over)setFallen(true);}
       for(const ev of s.events){if(ev==='launch')runStats.current.ramps++;if(ev==='smash'||ev==='bump')runStats.current.smash++;sound?.handle(ev);}
-      if(sound)sound.update(speedOf(s.car)/s.stats.maxSpeed,keys.current.accelerate,s.drifting,s.car.air,phaseRef.current==='play'&&!s.over,s.powerTimers.boost>0,appRef.current.selected==='skyline');
+      if(sound)sound.update(speedOf(s.car)/s.stats.maxSpeed,!keys.current.brake,s.drifting,s.car.air,phaseRef.current==='play'&&!s.over,s.powerTimers.boost>0,appRef.current.selected==='skyline');
       s.events.length=0;
       if(phaseRef.current==='play'&&s.over&&!runner)finish();
       if(phaseRef.current!=='menu'||panelRef.current==='online') draw(c,s,width,height,paletteFor(sceneryRef.current),phaseRef.current==='menu',viewRef.current,liftRef.current,runner?runner.ghosts(now):[]);
@@ -215,7 +216,7 @@ function Game() {
     </>}
     {phase==='menu'&&!inGarage&&panel!=='online'&&<>
       <div className="menu-red-backdrop" aria-hidden="true"/><Showcase cars={[{look:equippedLook}]} cols={1} className="menu-car-showcase" />
-      <section className="menu-title"><div className="eyebrow"><span /> SEM FREIO. SEM FIM.</div><h1>STREET<br/><span>DETOURS</span><i>↗</i></h1><p>A rua é sua. O limite, não.</p><small className="menu-version">v3.2 · 08/12</small></section>
+      <section className="menu-title"><div className="eyebrow"><span /> SEM FREIO. SEM FIM.</div><h1>STREET<br/><span>DETOURS</span><i>↗</i></h1><p>A rua é sua. O limite, não.</p><small className="menu-version">v3.3 · 09/12</small></section>
       <aside className="rail rail-left" aria-label="Menu">
         <Rail icon={<Warehouse/>} label="Garagem" onClick={()=>setPanel('garage')}/>
         <Rail icon={<Target/>} label="Missões" badge={claimable} onClick={()=>setPanel('missions')}/>
@@ -254,7 +255,9 @@ function Game() {
       {match&&phase==='play'&&fallen&&<div className="fallen-note">VOCÊ CAIU — esperando o fim da partida…</div>}
       {phase==='play'&&hud.damage>35&&<div className="damage-note">CARRO DANIFICADO</div>}
       {hud.drift>0&&phase==='play'&&<div className="drift-callout">DRIFT <span>+{hud.drift}</span></div>}
-      <div className="race-bottom"><div className="speedometer"><strong>{hud.speed}</strong><span>KM/H</span><div className="speed-bars">{Array.from({length:10},(_,i)=><i key={i} className={i<hud.speed/16?'lit':''}/>)}</div></div><div className="power-bar">{([['lift','Suspensão',<ArrowUpFromLine/>],['boost','Turbo',<Zap/>],['oil','Óleo',<Droplets/>],['magnet','Ímã',<Magnet/>]] as [PowerType,string,React.ReactNode][]).map(([type,label,icon])=>{const active=type!=='oil'&&hud.timers[type]>0;return <Button key={type} variant="secondary" className={`power-button ${active?'is-active':''}`} disabled={phase!=='play'||hud.powers[type]<=0||active} onClick={()=>usePower(type)} title={`${label}: ${hud.powers[type]} disponível` }><span className="power-icon">{icon}</span><small>{active?`${hud.timers[type].toFixed(1)}s`:label}</small><b>{hud.powers[type]}</b></Button>})}</div><div className="drive-controls"><div className="steering-controls">{hold('left','Esquerda',<ArrowLeft/>)}{hold('right','Direita',<ArrowRight/>)}{hold('brake','Frear',<><ArrowDown/><span>FREIO</span></>,'pedal-button')}</div><div className="action-controls">{hold('drift','Drift',<><RotateCcw/><span>DRIFT</span></>,'drift-button')}<Button variant="secondary" className="drive-button jump-button" disabled={phase!=='play'||hud.jumps>=2||(match?!match.settings.jump:false)} onPointerDown={e=>{e.preventDefault();leap();}} onClick={e=>{if(e.detail===0)leap();}} aria-label={hud.jumps===1?'Double jump':'Pular'} title="Pular / Double jump">{hud.jumps===1?<ChevronsUp/>:<ArrowUp/>}<span>{hud.jumps===1?'DOUBLE':'PULAR'}</span><div className="jump-dots"><i className={hud.jumps<1?'available':''}/><i className={hud.jumps<2?'available':''}/></div></Button>{hold('accelerate','Acelerar',<><Gauge/><span>GÁS</span></>,'pedal-button gas-button')}</div></div></div>
+      <div className="race-bottom"><div className="speedometer"><strong>{hud.speed}</strong><span>KM/H</span><div className="speed-bars">{Array.from({length:10},(_,i)=><i key={i} className={i<hud.speed/16?'lit':''}/>)}</div></div><div className="drive-controls"><div className="steering-controls">{hold('left','Esquerda',<ArrowLeft/>)}{hold('right','Direita',<ArrowRight/>)}</div><div className="action-controls">{hold('drift','Drift',<><RotateCcw/><span>DRIFT</span></>,'drift-button')}<Button variant="secondary" className="drive-button jump-button" disabled={phase!=='play'||hud.jumps>=2||(match?!match.settings.jump:false)} onPointerDown={e=>{e.preventDefault();leap();}} onClick={e=>{if(e.detail===0)leap();}} aria-label={hud.jumps===1?'Double jump':'Pular'} title="Pular / Double jump">{hud.jumps===1?<ChevronsUp/>:<ArrowUp/>}<span>{hud.jumps===1?'DOUBLE':'PULAR'}</span><div className="jump-dots"><i className={hud.jumps<1?'available':''}/><i className={hud.jumps<2?'available':''}/></div></Button></div></div></div>
+      {(()=>{const order:PowerType[]=['lift','boost','oil','magnet'],held=order.find(t=>hud.powers[t]>0)??null,running=(['lift','boost','magnet'] as const).find(t=>hud.timers[t]>0)??null,shown:PowerType|null=held??running,total={lift:7,boost:3,magnet:8},icons:Record<PowerType,React.ReactNode>={lift:<ArrowUpFromLine/>,boost:<Zap/>,oil:<Droplets/>,magnet:<Magnet/>},names:Record<PowerType,string>={lift:'Suspensão',boost:'Nitro',oil:'Óleo',magnet:'Ímã'},pct=!held&&running?hud.timers[running]/total[running]:0,blocked=!!held&&held!=='oil'&&hud.timers[held]>0;
+        return <button type="button" className={`power-slot ${shown?`has p-${shown}`:'empty'} ${!held&&running?'is-active':''}`} style={{['--pct' as string]:pct} as React.CSSProperties} disabled={phase!=='play'||!held||blocked} onPointerDown={e=>{e.preventDefault();if(held)usePower(held);}} onClick={e=>{if(e.detail===0&&held)usePower(held);}} aria-label={shown?names[shown]:'Sem poder'} title={shown?names[shown]:'Pegue um poder na pista'}>{!held&&running&&<i className="ring"/>}{shown?icons[shown]:<Zap/>}</button>;})()}
     </>}
     {(phase==='over'||phase==='pause')&&<div className="modal-scrim"><section className="result-panel"><div className="eyebrow">{matchEnd?(matchEnd.ranked?'RANQUEADA 1V1':'FIM DA PARTIDA'):phase==='pause'?'PIT STOP':noCoin&&hud.coins>0?'PEGOU UMA MOEDA':'FIM DA CORRIDA'}</div><h2>{matchEnd?(matchEnd.won?'VENCEU!':'PERDEU'):phase==='pause'?'RESPIRA.':"MAIS UMA?"}</h2>{matchEnd&&<p className="match-result">Vencedor: <b>{matchEnd.winnerName}</b>{matchEnd.won&&<> · +{WIN_BONUS} moedas</>}{matchEnd.ranked&&matchEnd.won&&<> · +1 troféu</>}</p>}{phase==='over'&&<><div className="result-score">{hud.score.toLocaleString('pt-BR')}<small>PONTOS</small></div><div className="result-stats"><span><Flag/>{hud.distance} m</span><span><Coins/>+{hud.coins}</span><span><Trophy/>{app.trophies}</span></div><div className="result-xp"><RankBadge tierIdx={rk.tierIdx} division={rk.division} size={34}/><span><b>{rk.label}</b><i className="level-track"><i style={{width:`${rk.progress*100}%`}}/></i></span></div></>}
       {matchEnd?<><Button className="start-button" onClick={returnToRoom}><Users/>VOLTAR À SALA</Button><Button variant="ghost" onClick={leaveOnline}>Sair da sala</Button></>:<><Button className="start-button" onClick={()=>phase==='pause'?changePhase('play'):start()}>{phase==='pause'?<Play/>:<RotateCcw/>}{phase==='pause'?'CONTINUAR':'TENTAR DE NOVO'}</Button><Button variant="ghost" onClick={()=>changePhase('menu')}>Voltar à garagem</Button></>}
