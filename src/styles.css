@@ -698,3 +698,62 @@ body {
 html, body, #root { width:100%; height:100%; min-height:100%; margin:0; overflow:hidden; }
 .game-stage { width:100vw; height:100dvh; min-height:100dvh; padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
 .game-stage:fullscreen { width:100vw; height:100dvh; }
+
+/* ===== MENU v3.2: layout organizado estilo Stumble (celular deitado) ===== */
+@media (orientation:landscape) {
+  .game-stage.menu-screen { --ico:clamp(40px,12.5vh,66px); --gap:clamp(5px,1.7vh,12px); --eL:max(12px,env(safe-area-inset-left)); --eR:max(12px,env(safe-area-inset-right)); }
+
+  /* topo: logo pequena no centro, perfil à esquerda, moedas à direita */
+  .game-stage.menu-screen .game-header { padding:10px var(--eR) 0 var(--eL); justify-content:flex-end; pointer-events:none; }
+  .game-stage.menu-screen .game-header > * { pointer-events:auto; }
+  .game-stage.menu-screen .brand { display:none; }
+  .game-stage.menu-screen .header-actions { gap:8px; }
+  .game-stage.menu-screen .header-actions button, .game-stage.menu-screen .wallet-chip { height:36px; }
+  .game-stage.menu-screen .header-actions button { width:36px; }
+  .game-stage.menu-screen .level-bar { top:10px; left:var(--eL); right:auto; transform:none; padding:4px 14px 4px 6px; }
+  .game-stage.menu-screen .level-bar .rank-badge { width:38px; height:42px; }
+  .game-stage.menu-screen .menu-title { top:8px; left:50%; right:auto; transform:translateX(-50%); width:max-content; text-align:center; z-index:3; display:flex; flex-direction:column; align-items:center; gap:2px; }
+  .game-stage.menu-screen .menu-title .eyebrow, .game-stage.menu-screen .menu-title p, .game-stage.menu-screen .menu-title h1 br, .game-stage.menu-screen .menu-title h1 i { display:none; }
+  .game-stage.menu-screen .menu-title h1 { display:flex; gap:.3em; margin:0; font-size:clamp(18px,6vh,26px); line-height:1; opacity:1; }
+  .game-stage.menu-screen .menu-version { display:block; margin:0; font-size:9px; letter-spacing:1.2px; opacity:.55; }
+
+  /* carro no centro */
+  .game-stage.menu-screen .menu-car-showcase { left:50%; top:14%; width:min(54vw,640px); height:50%; transform:translateX(-50%); }
+
+  /* colunas laterais */
+  .game-stage.menu-screen .rail { position:absolute; display:flex; gap:var(--gap); z-index:5; }
+  .game-stage.menu-screen .rail-left { left:var(--eL); right:auto; top:70px; bottom:auto; flex-direction:column; }
+  .game-stage.menu-screen .rail-right { right:var(--eR); left:auto; top:56px; bottom:auto; flex-direction:column; gap:5px; }
+  .game-stage.menu-screen .rail-bottom { left:var(--eL); right:auto; bottom:10px; top:auto; flex-direction:row; align-items:flex-end; }
+  .game-stage.menu-screen .rail-btn { width:calc(var(--ico) + 10px); gap:3px; }
+  .game-stage.menu-screen .rail-icon { width:var(--ico); height:calc(var(--ico) * .9); border-radius:11px; }
+  .game-stage.menu-screen .rail-icon svg { width:calc(var(--ico) * .48); height:calc(var(--ico) * .48); }
+  .game-stage.menu-screen .rail-label { display:block; font-size:clamp(8px,2.5vh,11px); max-width:calc(var(--ico) + 10px); }
+
+  /* parte de baixo: cada peça no seu canto (o container vira transparente) */
+  .game-stage.menu-screen .menu-bottom, .game-stage.menu-screen .menu-toolbar, .game-stage.menu-screen .menu-foot { display:contents; }
+  .game-stage.menu-screen .menu-foot > span, .game-stage.menu-screen .car-tag { display:none; }
+  .game-stage.menu-screen .car-label { position:absolute; left:50%; bottom:10px; transform:translateX(-50%); margin:0; padding:0; border:0; width:max-content; max-width:34vw; z-index:4; }
+  .game-stage.menu-screen .car-label h2 { font-size:clamp(14px,5vh,20px); white-space:nowrap; }
+  .game-stage.menu-screen .mode-switch { position:absolute; left:50%; bottom:58px; transform:translateX(-50%); z-index:4; }
+  .game-stage.menu-screen .mode-switch button { height:30px; min-width:76px; font-size:11px; }
+  .game-stage.menu-screen .record { position:absolute; left:50%; bottom:98px; transform:translateX(-50%); z-index:4; gap:6px; }
+  .game-stage.menu-screen .record strong { display:inline; font-size:15px; margin-left:6px; }
+  .game-stage.menu-screen .start-button { position:absolute; right:var(--eR); bottom:10px; left:auto; width:clamp(190px,30vw,290px); height:clamp(42px,13vh,56px); font-size:clamp(13px,4vh,16px); z-index:5; }
+  .game-stage.menu-screen .controls-link { position:absolute; left:50%; top:calc(8px + clamp(18px,6vh,26px) + 16px); transform:translateX(-50%); z-index:4; font-size:10px; height:auto; padding:0; }
+}
+@media (orientation:landscape) and (max-width:720px) {
+  .game-stage.menu-screen .menu-title h1 { font-size:16px; }
+  .game-stage.menu-screen .menu-title { top:50px; }
+  .game-stage.menu-screen .level-bar > span { min-width:84px; }
+  .game-stage.menu-screen .car-number, .game-stage.menu-screen .car-label small { display:none; }
+  .game-stage.menu-screen .rail-bottom { gap:4px; }
+  .game-stage.menu-screen .mode-switch { bottom:76px; }
+  .game-stage.menu-screen .record { bottom:112px; }
+  .game-stage.menu-screen .menu-car-showcase { top:20%; height:42%; }
+  .game-stage.menu-screen .controls-link { top:calc(50px + 28px); }
+}
+@media (orientation:landscape) and (max-width:720px) {
+  .game-stage.menu-screen .car-label h2 span { display:none; }
+  .game-stage.menu-screen .record { bottom:118px; }
+}

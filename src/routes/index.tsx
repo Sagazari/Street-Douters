@@ -215,20 +215,22 @@ function Game() {
     </>}
     {phase==='menu'&&!inGarage&&panel!=='online'&&<>
       <div className="menu-red-backdrop" aria-hidden="true"/><Showcase cars={[{look:equippedLook}]} cols={1} className="menu-car-showcase" />
-      <section className="menu-title"><div className="eyebrow"><span /> SEM FREIO. SEM FIM.</div><h1>STREET<br/><span>DETOURS</span><i>↗</i></h1><p>A rua é sua. O limite, não.</p><small className="menu-version" style={{display:"block",marginTop:10,opacity:0.6,fontSize:12,letterSpacing:1}}>v3.1 · 08/12 · 23h40</small></section>
+      <section className="menu-title"><div className="eyebrow"><span /> SEM FREIO. SEM FIM.</div><h1>STREET<br/><span>DETOURS</span><i>↗</i></h1><p>A rua é sua. O limite, não.</p><small className="menu-version">v3.2 · 08/12</small></section>
       <aside className="rail rail-left" aria-label="Menu">
         <Rail icon={<Warehouse/>} label="Garagem" onClick={()=>setPanel('garage')}/>
         <Rail icon={<Target/>} label="Missões" badge={claimable} onClick={()=>setPanel('missions')}/>
         <Rail icon={<Users/>} label="Amigos" badge={app.friends.incoming.length} onClick={()=>setPanel('friends')}/>
-        <Rail icon={<Gift/>} label="Baús" badge={app.chests.length} onClick={()=>setShowChestShop(true)}/>
-        <Rail icon={<ChartNoAxesCombined/>} label="Tops" onClick={()=>setPanel('tops')}/>
       </aside>
       <aside className="rail rail-right" aria-label="Online">
-        <Rail icon={<Swords/>} label="Ranqueada" accent onClick={()=>openOnline(true)}/>
         <Rail icon={<Users/>} label="Salas" onClick={()=>openOnline(false)}/>
         <Rail icon={<UserCircle/>} label="Perfil" onClick={()=>{if(app.uid&&app.publicId)setProfileOf({uid:app.uid,username:app.username,publicId:app.publicId,selected:app.selected,best:app.best,xp:app.xp,trophies:app.trophies,equipped:app.equipped});else setPanel('account');}}/>
         <Rail icon={<User/>} label={app.username??'Conta'} onClick={()=>setPanel('account')}/>
-        {adminAllowed&&<Rail icon={<ShieldCheck/>} label="Admin" accent onClick={()=>setPanel('admin')}/>} 
+      </aside>
+      <aside className="rail rail-bottom" aria-label="Atalhos">
+        <Rail icon={<Swords/>} label="Ranqueada" accent onClick={()=>openOnline(true)}/>
+        <Rail icon={<Gift/>} label="Baús" badge={app.chests.length} onClick={()=>setShowChestShop(true)}/>
+        <Rail icon={<ChartNoAxesCombined/>} label="Tops" onClick={()=>setPanel('tops')}/>
+        {adminAllowed&&<Rail icon={<ShieldCheck/>} label="Admin" accent onClick={()=>setPanel('admin')}/>}
       </aside>
       <section className="menu-bottom">
         <div className="car-label"><span className="car-number">{String(Math.max(1,CARS.findIndex(x=>x.id===car.id)+1)).padStart(2,'0')}</span><div><small>SEU CARRO</small><h2>{car.name} <span>{car.model}</span></h2></div><span className="car-tag">{car.tag}</span></div>
