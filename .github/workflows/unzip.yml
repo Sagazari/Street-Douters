@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       zip_file:
-        description: "Nome do .zip na raiz do repositório (vazio = todos os .zip)"
-        required: false
-        default: ""
+        description: "Nome exato do ZIP na raiz do repositório"
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -18,47 +18,70 @@ jobs:
   unzip:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Baixar repositório
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
 
-      - name: Desempacotar
+      - name: Identificar somente o ZIP desta atualização
+        id: target
+        shell: bash
         env:
-          ZIP_INPUT: ${{ inputs.zip_file }}
+          MANUAL_ZIP: ${{ inputs.zip_file }}
         run: |
           set -euo pipefail
-          shopt -s nullglob
-          if [ -n "${ZIP_INPUT:-}" ]; then
-            zips=("$ZIP_INPUT")
+
+          if [ -n "${MANUAL_ZIP:-}" ]; then
+            ZIP_FILE="$MANUAL_ZIP"
           else
-            zips=(*.zip)
+            ZIP_FILE="$(git diff-tree --no-commit-id --name-only -r "$GITHUB_SHA" | grep -E '^[^/]+\.zip$' | tail -n 1 || true)"
           fi
-          if [ ${#zips[@]} -eq 0 ]; then
-            echo "Nenhum .zip encontrado na raiz do repositório."
+
+          if [ -z "$ZIP_FILE" ]; then
+            echo "Não foi encontrado um ZIP enviado neste commit."
             exit 1
           fi
-          for z in "${zips[@]}"; do
-            echo "Desempacotando $z"
-            tmp="$(mktemp -d)"
-            # ignora .github do zip para não mexer nos workflows
-            unzip -q -o "$z" -x ".github/*" "*/.github/*" -d "$tmp"
-            mapfile -t items < <(find "$tmp" -mindepth 1 -maxdepth 1)
-            # se o zip tem uma única pasta na raiz, usa o conteúdo dela
-            if [ ${#items[@]} -eq 1 ] && [ -d "${items[0]}" ]; then
-              src="${items[0]}"
-            else
-              src="$tmp"
-            fi
-            cp -a "$src"/. .
-            rm -rf "$tmp"
-          done
+
+          if [ ! -f "$ZIP_FILE" ]; then
+            echo "O arquivo $ZIP_FILE não existe na raiz do repositório."
+            exit 1
+          fi
+
+          echo "file=$ZIP_FILE" >> "$GITHUB_OUTPUT"
+          echo "ZIP selecionado: $ZIP_FILE"
+
+      - name: Validar e extrair somente o ZIP selecionado
+        shell: bash
+        env:
+          ZIP_FILE: ${{ steps.target.outputs.file }}
+        run: |
+          set -euo pipefail
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+
+          unzip -t "$ZIP_FILE"
+          unzip -q -o "$ZIP_FILE" -x ".github/*" "*/.github/*" -d "$TMP_DIR"
+
+          mapfile -t ITEMS < <(find "$TMP_DIR" -mindepth 1 -maxdepth 1)
+          if [ ${#ITEMS[@]} -eq 1 ] && [ -d "${ITEMS[0]}" ]; then
+            SOURCE_DIR="${ITEMS[0]}"
+          else
+            SOURCE_DIR="$TMP_DIR"
+          fi
+
+          cp -a "$SOURCE_DIR"/. .
 
       - name: Commit dos arquivos extraídos
+        shell: bash
         run: |
+          set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
           if git diff --cached --quiet; then
-            echo "Nada novo para commitar."
+            echo "Os arquivos extraídos são iguais aos atuais."
           else
-            git commit -m "chore: desempacotar zip [skip ci]"
+            git commit -m "chore: atualizar projeto a partir do ZIP [skip ci]"
             git push
           fi
+          
